@@ -1,0 +1,56 @@
+/*
+ * Copyright 2008 Search Solution Corporation
+ * Copyright 2016 CUBRID Corporation
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ *
+ */
+
+/*
+ * cm_metrics.h - Prometheus exporter of cub_manager (GET /metrics)
+ *
+ * A background thread collects host, database, volume and broker metrics
+ * every cms_metrics_interval seconds and renders them in the Prometheus text
+ * exposition format (version 0.0.4) into a snapshot. GET /metrics on the CMS
+ * port (the same TLS listener as /cm_api) only copies that snapshot, so a
+ * scrape never runs a CUBRID utility and never blocks the request threads.
+ *
+ * cm.conf:
+ *   cms_metrics                  YES/NO, default NO (no thread, no route)
+ *   cms_metrics_interval         seconds between collections, default 15
+ *   cms_metrics_space_interval   seconds between spacedb runs, default 60
+ *   cms_metrics_auth             BASIC (a cm.pass user) / NONE, default BASIC
+ *   cms_metrics_cmd_timeout      extra seconds a statdump watcher may stay silent
+ *                                before it is restarted, default 10
+ */
+
+#ifndef _CM_METRICS_H_
+#define _CM_METRICS_H_
+
+#define DEFAULT_METRICS_INTERVAL          15
+#define MIN_METRICS_INTERVAL              5
+#define MAX_METRICS_INTERVAL              3600
+#define DEFAULT_METRICS_SPACE_INTERVAL    60
+#define DEFAULT_METRICS_CMD_TIMEOUT       10
+#define MIN_METRICS_CMD_TIMEOUT           1
+#define MAX_METRICS_CMD_TIMEOUT           300
+
+struct evhttp_request;
+
+/* start the collector thread; call once, after cm.conf is read */
+int cm_metrics_start (void);
+
+/* evhttp callback for /metrics */
+void cub_metrics_request_handler (struct evhttp_request *req, void *arg);
+
+#endif /* _CM_METRICS_H_ */

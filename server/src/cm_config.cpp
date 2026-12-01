@@ -44,6 +44,7 @@
 #include "cm_config.h"
 #include "cm_dep.h"
 #include "cm_server_util.h"
+#include "cm_metrics.h"
 
 #define DEFAULT_MONITOR_INTERVAL 5
 #define DEFAULT_THREAD_NUM       8
@@ -225,6 +226,29 @@ uReadEnvVariables (char *progname)
 
 /* Read cm.conf and fill system configuration structure */
 /* It fills the global variable 'sco' */
+/*
+ * metrics_conf_int () - an integer cms_metrics_* value of cm.conf; a value out
+ * of [min_val, max_val] or not a number is reported and replaced by def_val.
+ */
+static int
+metrics_conf_int (const char *name, const char *val, int min_val, int max_val, int def_val)
+{
+  char *endp = NULL;
+  long v = strtol (val, &endp, 10);
+
+  if (endp == val || *endp != '\0' || v < min_val || v > max_val)
+    {
+      char err_buf[DBMT_ERROR_MSG_SIZE];
+
+      snprintf (err_buf, DBMT_ERROR_MSG_SIZE,
+		"CUBRID Manager Server : invalid %s in cm.conf (%s). It must be between %d and %d. Using %d.\n",
+		name, val, min_val, max_val, def_val);
+      ut_record_cubrid_utility_log_stderr (err_buf);
+      return def_val;
+    }
+  return (int) v;
+}
+
 int
 uReadSystemConfig (void)
 {
@@ -248,6 +272,11 @@ uReadSystemConfig (void)
   sco.iCMS_port = DEFAULT_CMS_PORT;
   sco.iMonitorInterval = DEFAULT_MONITOR_INTERVAL;
   sco.iSupportMonStat = FALSE;
+  sco.iMetricsEnable = FALSE;
+  sco.iMetricsInterval = DEFAULT_METRICS_INTERVAL;
+  sco.iMetricsSpaceInterval = DEFAULT_METRICS_SPACE_INTERVAL;
+  sco.iMetricsAuth = TRUE;
+  sco.iMetricsCmdTimeout = DEFAULT_METRICS_CMD_TIMEOUT;
   sco.iHttpTimeout = 30;
   sco.iAsyncJobTtlSec = DEFAULT_ASYNC_JOB_TTL_SEC;
   sco.iMaxNumAsyncTask = DEFAULT_MAX_NUM_ASYNC_TASK;
@@ -408,6 +437,46 @@ uReadSystemConfig (void)
 	  else
 	    {
 	      sco.iSupportMonStat = FALSE;
+	    }
+	}
+      else if (strcasecmp (ent_name, "cms_metrics") == 0)
+	{
+	  sco.iMetricsEnable = (strcasecmp (ent_val, "yes") == 0) ? TRUE : FALSE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_interval") == 0)
+	{
+	  sco.iMetricsInterval = metrics_conf_int (ent_name, ent_val, MIN_METRICS_INTERVAL, MAX_METRICS_INTERVAL,
+				 DEFAULT_METRICS_INTERVAL);
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_space_interval") == 0)
+	{
+	  sco.iMetricsSpaceInterval = metrics_conf_int (ent_name, ent_val, MIN_METRICS_INTERVAL, MAX_METRICS_INTERVAL * 24,
+				      DEFAULT_METRICS_SPACE_INTERVAL);
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_cmd_timeout") == 0)
+	{
+	  sco.iMetricsCmdTimeout = metrics_conf_int (ent_name, ent_val, MIN_METRICS_CMD_TIMEOUT, MAX_METRICS_CMD_TIMEOUT,
+				   DEFAULT_METRICS_CMD_TIMEOUT);
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_auth") == 0)
+	{
+	  /* an unknown value keeps authentication on */
+	  if (strcasecmp (ent_val, "none") == 0 || strcasecmp (ent_val, "no") == 0)
+	    {
+	      sco.iMetricsAuth = FALSE;
+	    }
+	  else
+	    {
+	      if (strcasecmp (ent_val, "basic") != 0 && strcasecmp (ent_val, "yes") != 0)
+		{
+		  char err_buf[DBMT_ERROR_MSG_SIZE];
+
+		  snprintf (err_buf, DBMT_ERROR_MSG_SIZE,
+			    "CUBRID Manager Server : invalid cms_metrics_auth in cm.conf (%s). "
+			    "It must be BASIC or NONE. Using BASIC.\n", ent_val);
+		  ut_record_cubrid_utility_log_stderr (err_buf);
+		}
+	      sco.iMetricsAuth = TRUE;
 	    }
 	}
       else if (strcasecmp (ent_name, "ssl_cert_auto_generate") == 0)

@@ -193,6 +193,7 @@ set(CUB_MANAGER_SOURCES
   ${CMS_SRC_DIR}/cm_auto_task.cpp
   ${CMS_SRC_DIR}/cm_httpd.cpp
   ${CMS_SRC_DIR}/cm_mon_stat.cpp
+  ${CMS_SRC_DIR}/cm_metrics.cpp
   ${CMS_SRC_DIR}/cm_user.cpp
   ${CMS_SRC_DIR}/cm_http_server.cpp
   ${CMS_SRC_DIR}/cm_server_extend_interface.cpp

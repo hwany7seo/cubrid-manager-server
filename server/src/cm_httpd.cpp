@@ -70,6 +70,7 @@
 #include "cm_mon_stat.h"
 #include "cm_http_server.h"
 #include "cm_ssl_cert.h"
+#include "cm_metrics.h"
 
 using namespace std;
 
@@ -723,6 +724,11 @@ start_service ()
 	  /* This is the magic that lets evhttp use SSL. */
 	  evhttp_set_bevcb (start_ctx[i]->httpd, create_sslconn_cb, ctx);
 	  evhttp_set_cb (start_ctx[i]->httpd, "/cm_api", cub_generic_request_handler, (void *) "cm_api");
+	  if (sco.iMetricsEnable == TRUE)
+	    {
+	      /* Prometheus scrape target; only serves the snapshot of the collector thread */
+	      evhttp_set_cb (start_ctx[i]->httpd, "/metrics", cub_metrics_request_handler, NULL);
+	    }
 #if defined (NDEBUG)
 	  evhttp_set_gencb (start_ctx[i]->httpd, cub_reject_request_handler, NULL);
 #else
@@ -1099,6 +1105,11 @@ main (int argc, char **argv)
     }
 
   start_auto_thread ();
+
+  if (sco.iMetricsEnable == TRUE)
+    {
+      cm_metrics_start ();
+    }
 
   find_and_parse_cub_admin_version (cubrid_version_major, cubrid_version_minor, cubrid_version_build,
 				    sizeof (cubrid_version_build));
