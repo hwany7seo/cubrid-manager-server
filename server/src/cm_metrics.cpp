@@ -29,6 +29,7 @@
  *   statdump   a `cub_admin statdump -c -i 5 <db>` watcher per active database
  *   space      ts_dbspaceinfo (cubrid spacedb) every cms_metrics_space_interval
  *   broker     cm_get_broker_info, cm_get_cas_info (broker shared memory)
+ *   ha         cub_commdb -N/-L (heartbeat nodes and processes), cub_admin applyinfo
  */
 
 #include <string.h>
@@ -1254,6 +1255,379 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 #endif
 
 /* ------------------------------------------------------------------------- */
+/* collector: HA                                                              */
+/* ------------------------------------------------------------------------- */
+
+#if !defined (WINDOWS)
+/*
+ * run_command () - run args[0] (no shell) and capture its stdout, killing it
+ * after timeout_sec. Returns the exit status, or -1 when it could not be run
+ * or timed out.
+ */
+static int
+run_command (const vector<string> &args, int timeout_sec, string &out)
+{
+  int fd, status = 0;
+  bool timed_out = false;
+  double deadline = now_seconds () + timeout_sec;
+  pid_t pid = spawn_child (args, fd);
+
+  out.clear ();
+  if (pid < 0)
+    {
+      return -1;
+    }
+
+  for (;;)
+    {
+      char buf[8192];
+      ssize_t n = read (fd, buf, sizeof (buf));
+      if (n > 0)
+	{
+	  if (out.size () < METRICS_CMD_OUTPUT_MAX)
+	    {
+	      out.append (buf, n);
+	    }
+	  continue;
+	}
+      if (n == 0)
+	{
+	  break;
+	}
+      if (errno == EINTR)
+	{
+	  continue;
+	}
+      if (errno != EAGAIN && errno != EWOULDBLOCK)
+	{
+	  break;
+	}
+      double remain = deadline - now_seconds ();
+      if (remain <= 0)
+	{
+	  timed_out = true;
+	  break;
+	}
+      struct pollfd pfd;
+      pfd.fd = fd;
+      pfd.events = POLLIN;
+      pfd.revents = 0;
+      poll (&pfd, 1, (int) (remain * 1000) + 1);
+    }
+  close (fd);
+
+  if (timed_out)
+    {
+      kill (pid, SIGKILL);
+    }
+  while (waitpid (pid, &status, 0) < 0 && errno == EINTR)
+    {
+      ;
+    }
+  if (timed_out)
+    {
+      return -1;
+    }
+  return WIFEXITED (status) ? WEXITSTATUS (status) : -1;
+}
+
+static string
+trim (const string &s)
+{
+  size_t b = s.find_first_not_of (" \t\r\n");
+  size_t e = s.find_last_not_of (" \t\r\n");
+  return (b == string::npos) ? string () : s.substr (b, e - b + 1);
+}
+
+/* "<name> (<k1> <v1>, <k2> <v2>)" -> name, {k1: v1, k2: v2} */
+static bool
+parse_paren_line (const string &line, string &name, map<string, string> &kv)
+{
+  size_t lp = line.rfind ('(');
+  size_t rp = line.rfind (')');
+  if (lp == string::npos || rp == string::npos || rp < lp)
+    {
+      return false;
+    }
+  name = trim (line.substr (0, lp));
+  kv.clear ();
+  istringstream is (line.substr (lp + 1, rp - lp - 1));
+  string item;
+  while (getline (is, item, ','))
+    {
+      item = trim (item);
+      size_t sp = item.rfind (' ');
+      if (sp != string::npos)
+	{
+	  kv[trim (item.substr (0, sp))] = trim (item.substr (sp + 1));
+	}
+    }
+  return true;
+}
+
+struct ha_copylog
+{
+  string db;
+  string peer;
+  string path;
+};
+
+/*
+ * collect_applyinfo () - replication progress of one copied log:
+ * `cub_admin applyinfo -L <copylog dir> -r <peer> -a <db>`
+ */
+static bool
+collect_applyinfo (prom_writer &w, const ha_copylog &c)
+{
+  vector<string> args;
+  string out;
+  label_list lb = L ("db", c.db, "source", c.peer);
+
+  args.push_back (string (sco.szCubrid) + "/bin/cub_admin");
+  args.push_back ("applyinfo");
+  args.push_back ("-L");
+  args.push_back (c.path);
+  args.push_back ("-r");
+  args.push_back (c.peer);
+  args.push_back ("-a");
+  args.push_back (c.db);
+
+  int rc = run_command (args, sco.iMetricsCmdTimeout, out);
+  if (rc != 0 || out.find ("***") == string::npos)
+    {
+      LOG_WARN ("metrics: applyinfo of %s from %s failed (rc=%d)", c.db.c_str (), c.peer.c_str (), rc);
+      w.add ("cubrid_ha_applyinfo_success", "gauge", "Whether the last applyinfo of the copied log succeeded.", lb, 0);
+      return false;
+    }
+  w.add ("cubrid_ha_applyinfo_success", "gauge", "Whether the last applyinfo of the copied log succeeded.", lb, 1);
+
+  istringstream is (out);
+  string line, section;
+  while (getline (is, line))
+    {
+      if (line.find ("***") != string::npos)
+	{
+	  section = trim (line);
+	  continue;
+	}
+      size_t colon = line.find (':');
+      if (colon == string::npos)
+	{
+	  continue;
+	}
+      string key = trim (line.substr (0, colon));
+      string val = trim (line.substr (colon + 1));
+
+      if (section.find ("Applied Info") != string::npos)
+	{
+	  static const struct
+	  {
+	    const char *key;
+	    const char *op;
+	  } ops[] =
+	  {
+	    { "Insert count", "insert" }, { "Update count", "update" }, { "Delete count", "delete" },
+	    { "Schema count", "schema" }, { "Commit count", "commit" }, { "Fail count", "fail" },
+	  };
+	  for (size_t k = 0; k < sizeof (ops) / sizeof (ops[0]); k++)
+	    {
+	      if (key == ops[k].key)
+		{
+		  label_list ol = lb;
+		  ol.push_back (make_pair (string ("op"), string (ops[k].op)));
+		  w.add ("cubrid_ha_applied_total", "counter",
+			 "Log records applied by applylogdb, by kind (fail: records that failed to apply).", ol, atof (val.c_str ()));
+		}
+	    }
+	}
+      else if (section.find ("Copied Active Info") != string::npos || section.find ("Active Info") != string::npos)
+	{
+	  bool copied = section.find ("Copied") != string::npos;
+	  label_list ll = lb;
+	  ll.push_back (make_pair (string ("log"), string (copied ? "copied" : "active")));
+	  if (key == "EOF LSA")
+	    {
+	      w.add ("cubrid_ha_log_eof_pageid", "gauge",
+		     "Page id of the end of log: in the copied log (copied) and in the source server (active).", ll,
+		     atof (val.c_str ()));
+	    }
+	  else if (key == "HA server state")
+	    {
+	      label_list sl = ll;
+	      sl.push_back (make_pair (string ("state"), val));
+	      w.add ("cubrid_ha_log_server_state", "gauge", "HA state of the server, as recorded in the log header (1 for it).",
+		     sl, 1);
+	    }
+	  else if (key == "HA promotion time" && !copied)
+	    {
+	      size_t lp = val.rfind ('(');
+	      if (lp != string::npos)
+		{
+		  w.add ("cubrid_ha_promotion_time_seconds", "gauge",
+			 "When the source server last became active, in unix time.", lb, atof (val.c_str () + lp + 1));
+		}
+	    }
+	}
+      else if (section.find ("Delay in Copying") != string::npos || section.find ("Delay in Applying") != string::npos)
+	{
+	  bool copying = section.find ("Copying") != string::npos;
+	  if (key == "Delayed log page count")
+	    {
+	      w.add (copying ? "cubrid_ha_copy_delay_pages" : "cubrid_ha_apply_delay_pages", "gauge",
+		     copying ? "Log pages of the source server not yet copied." : "Copied log pages not yet applied.", lb,
+		     atof (val.c_str ()));
+	    }
+	  else if (key == "Estimated Delay")
+	    {
+	      /* "N second(s)", or "- second(s)" when there is no delay to estimate */
+	      double secs = isdigit ((unsigned char) val[0]) ? atof (val.c_str ()) : 0;
+	      w.add (copying ? "cubrid_ha_copy_delay_seconds" : "cubrid_ha_apply_delay_seconds", "gauge",
+		     copying ? "Estimated delay of copying the log (0 when none)." :
+		     "Estimated delay of applying the copied log (0 when none).", lb, secs);
+	    }
+	}
+    }
+  return true;
+}
+
+static bool
+collect_ha (prom_writer &w)
+{
+  string cub_commdb = string (sco.szCubrid) + "/bin/cub_commdb";
+  vector<string> args;
+  string out;
+  bool ok = true;
+
+  /* nodes: cub_commdb -N --verbose */
+  args.push_back (cub_commdb);
+  args.push_back ("-N");
+  args.push_back ("--verbose");
+  run_command (args, sco.iMetricsCmdTimeout, out);
+  if (out.find ("HA-Node Info") == string::npos)
+    {
+      w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", 0);
+      return true;   /* HA not configured or heartbeat not running: not an error */
+    }
+  w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", 1);
+
+  istringstream is (out);
+  string line, node;
+  while (getline (is, line))
+    {
+      string t = trim (line);
+      string name;
+      map<string, string> kv;
+
+      if (t.compare (0, 12, "HA-Node Info") == 0 && parse_paren_line (t, name, kv))
+	{
+	  w.add ("cubrid_ha_local_node", "gauge", "This host in the HA group, with its state (1 for it).",
+		 L ("node", kv["current"], "state", kv["state"]), 1);
+	  w.add ("cubrid_ha_is_master", "gauge", "Whether this host is the HA master node.", kv["state"] == "master" ? 1 : 0);
+	}
+      else if (t.compare (0, 5, "Node ") == 0 && parse_paren_line (t.substr (5), name, kv))
+	{
+	  node = name;
+	  w.add ("cubrid_ha_node_state", "gauge", "State of each HA node as seen from this host (1 for it).",
+		 L ("node", node, "state", kv["state"]), 1);
+	  w.add ("cubrid_ha_node_priority", "gauge", "Priority of the HA node (1 is the highest).", L ("node", node),
+		 atof (kv["priority"].c_str ()));
+	}
+      else if (t.compare (0, 8, "- score ") == 0 && !node.empty ())
+	{
+	  w.add ("cubrid_ha_node_score", "gauge", "Heartbeat score of the HA node (lowest is the master candidate).",
+		 L ("node", node), atof (t.c_str () + 8));
+	}
+      else if (t.compare (0, 18, "- missed heartbeat") == 0 && !node.empty ())
+	{
+	  w.add ("cubrid_ha_node_missed_heartbeats", "gauge", "Consecutive heartbeats missed from the HA node.",
+		 L ("node", node), atof (t.c_str () + 18));
+	}
+    }
+
+  /* processes: cub_commdb -L */
+  args.clear ();
+  args.push_back (cub_commdb);
+  args.push_back ("-L");
+  run_command (args, sco.iMetricsCmdTimeout, out);
+
+  vector<ha_copylog> copylogs;
+  istringstream ps (out);
+  while (getline (ps, line))
+    {
+      string t = trim (line);
+      string name, type, db, peer, path;
+      map<string, string> kv;
+
+      if (t.compare (0, 15, "HA-Process Info") == 0 || !parse_paren_line (t, name, kv) || kv.count ("pid") == 0)
+	{
+	  continue;
+	}
+      size_t sp = name.find (' ');
+      if (sp == string::npos)
+	{
+	  continue;
+	}
+      type = name.substr (0, sp);
+      string target = name.substr (sp + 1);
+
+      if (type == "Server")
+	{
+	  db = target;
+	  string st = kv["state"];
+	  size_t us = st.rfind ("_and_");
+	  w.add ("cubrid_ha_server_state", "gauge", "HA state of the local database server (1 for it).",
+		 L ("db", db, "state", us != string::npos ? st.substr (us + 5) : st), 1);
+	}
+      else
+	{
+	  /* "<db>@<host>:<copylog dir>" */
+	  size_t at = target.find ('@');
+	  size_t colon = target.find (':', at == string::npos ? 0 : at);
+	  if (at == string::npos || colon == string::npos)
+	    {
+	      continue;
+	    }
+	  db = target.substr (0, at);
+	  path = target.substr (colon + 1);
+	  /* the copied log directory is <db>_<peer host> */
+	  size_t base = path.rfind ('/');
+	  string dir = path.substr (base == string::npos ? 0 : base + 1);
+	  peer = (dir.compare (0, db.size () + 1, db + "_") == 0) ? dir.substr (db.size () + 1) : target.substr (at + 1,
+		 colon - at - 1);
+	  if (type == "Copylogdb")
+	    {
+	      ha_copylog c;
+	      c.db = db;
+	      c.peer = peer;
+	      c.path = path;
+	      copylogs.push_back (c);
+	    }
+	}
+
+      string ptype = type;
+      for (size_t k = 0; k < ptype.size (); k++)
+	{
+	  ptype[k] = (char) tolower ((unsigned char) ptype[k]);
+	}
+      label_list pl = L ("type", ptype, "db", db, "source", peer);
+      w.add ("cubrid_ha_process_pid", "gauge", "Pid of the HA process (server, copylogdb, applylogdb).", pl,
+	     atof (kv["pid"].c_str ()));
+      pl.push_back (make_pair (string ("state"), kv["state"]));
+      w.add ("cubrid_ha_process_state", "gauge", "State of the HA process as registered in cub_master (1 for it).", pl, 1);
+    }
+
+  for (size_t i = 0; i < copylogs.size (); i++)
+    {
+      if (is_safe_name (copylogs[i].db) && is_safe_name (copylogs[i].peer) && !collect_applyinfo (w, copylogs[i]))
+	{
+	  ok = false;
+	}
+    }
+  return ok;
+}
+#endif
+
+/* ------------------------------------------------------------------------- */
 /* collector: space (volumes)                                                 */
 /* ------------------------------------------------------------------------- */
 
@@ -1563,6 +1937,12 @@ collect_once (void)
   {
     return collect_brokers (w);
   });
+#if !defined (WINDOWS)
+  timed ("ha", [&]()
+  {
+    return collect_ha (w);
+  });
+#endif
 
   if (g_space_time == 0 || t0 - g_space_time >= sco.iMetricsSpaceInterval)
     {

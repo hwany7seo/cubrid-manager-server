@@ -21,6 +21,7 @@ and nothing runs unless `cms_metrics=YES`.
  │                 space:    spacedb, every cms_metrics_space_   │
  │                           interval s                          │
  │                 broker:   broker / CAS shared memory          │
+ │                 ha:       cub_commdb -N/-L, applyinfo         │
  └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -82,6 +83,21 @@ scrape_configs:
 | Busy CAS | `sum by (broker) (cubrid_broker_cas_by_status{status!="IDLE"})` |
 | Broker errors / s | `rate(cubrid_broker_error_queries_total[1m])` |
 | Any statdump item | `rate(cubrid_db_statdump{stat="Num_heap_inserts"}[1m])` |
+
+## HA
+
+When CUBRID heartbeat runs on the host (`ha_mode=on`), the `ha` collector adds:
+
+* nodes, from `cub_commdb -N --verbose`: state of every node as seen from this host,
+  priority, score and missed heartbeats (`cubrid_ha_node_*`, `cubrid_ha_is_master`);
+* processes, from `cub_commdb -L`: the local server, copylogdb and applylogdb with their
+  registration state (`cubrid_ha_process_*`, `cubrid_ha_server_state`);
+* replication progress, from `cub_admin applyinfo -L <copied log> -r <peer> -a <db>` for every
+  copylogdb: records applied by kind, end of the copied and the source log, copy and apply
+  delay in log pages and estimated seconds (`cubrid_ha_applied_total`, `cubrid_ha_*_delay_*`).
+
+Without heartbeat only `cubrid_ha_enabled 0` is exported. Scrape every node and give each
+target a `node` label; the role of a node is `cubrid_ha_is_master`.
 
 ## Known limitations
 
@@ -166,9 +182,26 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_db_server_resident_memory_bytes` | gauge | db | Resident memory size of the database server process. |
 | `cubrid_db_server_virtual_memory_bytes` | gauge | db | Virtual memory size of the database server process. |
 | `cubrid_db_server_open_fds` | gauge | db | Number of open file descriptors of the database server process. |
-| `cubrid_db_ha_replication_delay_seconds` | gauge | db | HA replication delay. |
 
-### Database: statdump (curated)
+### Database: space and volumes
+
+| Metric | Type | Labels | Description |
+|---|---|---|---|
+| `cubrid_db_page_size_bytes` | gauge | db | Data page size of the database. |
+| `cubrid_db_log_page_size_bytes` | gauge | db | Log page size of the database. |
+| `cubrid_db_space_total_bytes` | gauge | db, type, purpose | Total space of the database, by volume type and purpose. |
+| `cubrid_db_space_used_bytes` | gauge | db, type, purpose | Used space of the database, by volume type and purpose. |
+| `cubrid_db_space_free_bytes` | gauge | db, type, purpose | Free space of the database, by volume type and purpose. |
+| `cubrid_db_volumes` | gauge | db, type, purpose | Number of volumes, by volume type and purpose. |
+| `cubrid_db_volume_total_bytes` | gauge | db, volume, volid, type, purpose | Total size of the volume. |
+| `cubrid_db_volume_used_bytes` | gauge | db, volume, volid, type, purpose | Used size of the volume. |
+| `cubrid_db_volume_free_bytes` | gauge | db, volume, volid, type, purpose | Free size of the volume. |
+| `cubrid_db_log_volume_bytes` | gauge | db, volume, type | Size of the log volume (active or archive). |
+| `cubrid_db_archive_logs` | gauge | db | Number of archive log volumes (including the temporary one). |
+| `cubrid_db_files` | gauge | db, data_type | Number of files, by data type. |
+| `cubrid_db_file_space_bytes` | gauge | db, data_type, kind | Space of the files, by data type and kind. |
+
+### Database: statdump
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
@@ -206,6 +239,7 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_db_network_requests_total` | counter | db | Client requests received by the server. |
 | `cubrid_db_plan_cache_total` | counter | db, event | Query plan cache events. |
 | `cubrid_db_plan_cache_entries` | gauge | db | Entries in the query plan cache. |
+| `cubrid_db_ha_replication_delay_seconds` | gauge | db | HA replication delay. |
 | `cubrid_db_prior_lsa_list_size` | gauge | db | Size of the prior LSA list. |
 | `cubrid_db_page_buffer_pages` | gauge | db, state | Pages in the page buffer, by state. |
 | `cubrid_db_page_flushed_total` | counter | db | Data pages flushed. |
@@ -214,23 +248,29 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_db_vacuum_log_pages_pending` | gauge | db | Log pages waiting for vacuum. |
 | `cubrid_db_statdump` | untyped | db, stat | Every item of cubrid statdump -c, as printed (counters are cumulative while watched). |
 
-### Database: space and volumes
+### HA
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
-| `cubrid_db_page_size_bytes` | gauge | db | Data page size of the database. |
-| `cubrid_db_log_page_size_bytes` | gauge | db | Log page size of the database. |
-| `cubrid_db_space_total_bytes` | gauge | db, type, purpose | Total space of the database, by volume type and purpose. |
-| `cubrid_db_space_used_bytes` | gauge | db, type, purpose | Used space of the database, by volume type and purpose. |
-| `cubrid_db_space_free_bytes` | gauge | db, type, purpose | Free space of the database, by volume type and purpose. |
-| `cubrid_db_volumes` | gauge | db, type, purpose | Number of volumes, by volume type and purpose. |
-| `cubrid_db_volume_total_bytes` | gauge | db, volume, volid, type, purpose | Total size of the volume. |
-| `cubrid_db_volume_used_bytes` | gauge | db, volume, volid, type, purpose | Used size of the volume. |
-| `cubrid_db_volume_free_bytes` | gauge | db, volume, volid, type, purpose | Free size of the volume. |
-| `cubrid_db_log_volume_bytes` | gauge | db, volume, type | Size of the log volume (active or archive). |
-| `cubrid_db_archive_logs` | gauge | db | Number of archive log volumes (including the temporary one). |
-| `cubrid_db_files` | gauge | db, data_type | Number of files, by data type. |
-| `cubrid_db_file_space_bytes` | gauge | db, data_type, kind | Space of the files, by data type and kind. |
+| `cubrid_ha_enabled` | gauge | - | Whether CUBRID HA (heartbeat) runs on this host. |
+| `cubrid_ha_local_node` | gauge | node, state | This host in the HA group, with its state (1 for it). |
+| `cubrid_ha_is_master` | gauge | - | Whether this host is the HA master node. |
+| `cubrid_ha_node_state` | gauge | node, state | State of each HA node as seen from this host (1 for it). |
+| `cubrid_ha_node_priority` | gauge | node | Priority of the HA node (1 is the highest). |
+| `cubrid_ha_node_score` | gauge | node | Heartbeat score of the HA node (lowest is the master candidate). |
+| `cubrid_ha_node_missed_heartbeats` | gauge | node | Consecutive heartbeats missed from the HA node. |
+| `cubrid_ha_process_pid` | gauge | type, db, source | Pid of the HA process (server, copylogdb, applylogdb). |
+| `cubrid_ha_process_state` | gauge | type, db, source, state | State of the HA process as registered in cub_master (1 for it). |
+| `cubrid_ha_server_state` | gauge | db, state | HA state of the local database server (1 for it). |
+| `cubrid_ha_applyinfo_success` | gauge | db, source | Whether the last applyinfo of the copied log succeeded. |
+| `cubrid_ha_applied_total` | counter | db, source, op | Log records applied by applylogdb, by kind (fail: records that failed to apply). |
+| `cubrid_ha_log_eof_pageid` | gauge | db, source, log | Page id of the end of log: in the copied log (copied) and in the source server (active). |
+| `cubrid_ha_log_server_state` | gauge | db, source, log, state | HA state of the server, as recorded in the log header (1 for it). |
+| `cubrid_ha_promotion_time_seconds` | gauge | db, source | When the source server last became active, in unix time. |
+| `cubrid_ha_copy_delay_pages` | gauge | db, source | Log pages of the source server not yet copied. |
+| `cubrid_ha_copy_delay_seconds` | gauge | db, source | Estimated delay of copying the log (0 when none). |
+| `cubrid_ha_apply_delay_pages` | gauge | db, source | Copied log pages not yet applied. |
+| `cubrid_ha_apply_delay_seconds` | gauge | db, source | Estimated delay of applying the copied log (0 when none). |
 
 ### Broker
 
