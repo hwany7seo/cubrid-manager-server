@@ -17849,6 +17849,141 @@ _reap_dead_statdump_entries (void)
     }
 }
 
+#if !defined (WINDOWS)
+/* the arguments of a process, from /proc/<pid>/cmdline */
+static bool
+_read_proc_cmdline (int pid, vector<string> &args)
+{
+  char path[64];
+  char buf[4096];
+  size_t n;
+  FILE *fp;
+
+  args.clear ();
+  snprintf (path, sizeof (path), "/proc/%d/cmdline", pid);
+  if ((fp = fopen (path, "r")) == NULL)
+    {
+      return false;
+    }
+  n = fread (buf, 1, sizeof (buf) - 1, fp);
+  fclose (fp);
+  buf[n] = '\0';
+  for (size_t i = 0; i < n; i += strlen (buf + i) + 1)
+    {
+      args.push_back (string (buf + i));
+    }
+  return true;
+}
+
+static int
+_read_proc_ppid (int pid)
+{
+  char path[64];
+  char buf[1024];
+  FILE *fp;
+  char *p;
+  int ppid = -1;
+
+  snprintf (path, sizeof (path), "/proc/%d/stat", pid);
+  if ((fp = fopen (path, "r")) == NULL)
+    {
+      return -1;
+    }
+  if (fgets (buf, sizeof (buf), fp) != NULL && (p = strrchr (buf, ')')) != NULL)
+    {
+      sscanf (p + 1, " %*c %d", &ppid);
+    }
+  fclose (fp);
+  return ppid;
+}
+
+/*
+ * _adopt_orphan_statdump () - find a statdump of raw_dbname that an earlier
+ * cub_manager started (`<cubrid> statdump -i <n> <db>[@host]`, the command
+ * ts_start_statdump () runs) and left behind when it exited: its dispatcher
+ * is now a child of init. Fill entry with it, so that the restarted
+ * cub_manager takes it over instead of starting one more statdump per
+ * database every time it is restarted.
+ */
+static bool
+_adopt_orphan_statdump (const char *raw_dbname, const char *cmd_path, T_STATDUMP_STAT *entry)
+{
+  DIR *dir = opendir ("/proc");
+  struct dirent *de;
+  string db = raw_dbname;
+  bool found = false;
+  uid_t uid = getuid ();
+
+  if (dir == NULL)
+    {
+      return false;
+    }
+  while (!found && (de = readdir (dir)) != NULL)
+    {
+      vector<string> args, dargs;
+      struct stat st;
+      int pid = atoi (de->d_name);
+      char proc_dir[64];
+
+      if (pid <= 0)
+	{
+	  continue;
+	}
+      snprintf (proc_dir, sizeof (proc_dir), "/proc/%d", pid);
+      if (stat (proc_dir, &st) != 0 || st.st_uid != uid || !_read_proc_cmdline (pid, args))
+	{
+	  continue;
+	}
+      /* the worker: <cubrid> statdump -i <n> <db>[@host] */
+      if (args.size () != 5 || args[0] != cmd_path || args[1] != "statdump" || args[2] != "-i"
+	  || (args[4] != db && args[4].compare (0, db.size () + 1, db + "@") != 0))
+	{
+	  continue;
+	}
+      /* its dispatcher, orphaned */
+      int dispatcher = _read_proc_ppid (pid);
+      if (dispatcher <= 1 || _read_proc_ppid (dispatcher) != 1 || !_read_proc_cmdline (dispatcher, dargs)
+	  || dargs.size () < 2 || dargs[0] != cmd_path || dargs[1] != "statdump")
+	{
+	  continue;
+	}
+
+      long long start_ticks = _get_proc_start_time (pid);
+      long hz = sysconf (_SC_CLK_TCK);
+      time_t started = 0;
+      FILE *fp = fopen ("/proc/stat", "r");
+      if (fp != NULL)
+	{
+	  char line[256];
+	  long long btime = 0;
+	  while (fgets (line, sizeof (line), fp) != NULL)
+	    {
+	      if (sscanf (line, "btime %lld", &btime) == 1)
+		{
+		  break;
+		}
+	    }
+	  fclose (fp);
+	  if (btime > 0 && start_ticks >= 0 && hz > 0)
+	    {
+	      started = (time_t) (btime + start_ticks / hz);
+	    }
+	}
+
+      entry->status = STATD_RUNNING;
+      entry->pid = dispatcher;
+      entry->interval = atoi (args[3].c_str ());
+      entry->started = (started > 0) ? started : time (NULL);
+      entry->worker_pid = pid;
+      entry->dispatcher_start_time = _get_proc_start_time (dispatcher);
+      entry->worker_start_time = start_ticks;
+      found = true;
+    }
+  closedir (dir);
+  return found;
+}
+#endif
+
 int
 ts_start_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
 {
@@ -17900,6 +18035,30 @@ ts_start_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
    */
   bool too_many = false;
   bool inserted = false;
+
+#if !defined (WINDOWS)
+  {
+    /* take over a statdump left behind by an earlier cub_manager, if any */
+    bool known;
+    {
+      mutex_scope lock (*_statdumpd_mutex ());
+      _reap_dead_statdump_entries ();
+      known = statdump_daemon.find (raw_dbname) != statdump_daemon.end ();
+    }
+    T_STATDUMP_STAT orphan;
+    cubrid_cmd_name (path);
+    if (!known && _adopt_orphan_statdump (raw_dbname, path, &orphan))
+      {
+	mutex_scope lock (*_statdumpd_mutex ());
+	if (statdump_daemon.insert (make_pair (string (raw_dbname), orphan)).second)
+	  {
+	    LOG_INFO ("start_statdump: took over the statdump of %s left by an earlier cub_manager (pid %d)",
+		      raw_dbname, orphan.worker_pid);
+	  }
+      }
+  }
+#endif
+
   {
     mutex_scope lock (*_statdumpd_mutex ());
 
