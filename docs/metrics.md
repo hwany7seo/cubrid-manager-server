@@ -22,6 +22,7 @@ and nothing runs unless `cms_metrics=YES`.
  │                           interval s                          │
  │                 broker:   broker / CAS shared memory          │
  │                 ha:       cub_commdb -N/-L, applyinfo         │
+ │                 lockevent: log/server/<db>_latest.event       │
  └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -37,6 +38,11 @@ and nothing runs unless `cms_metrics=YES`.
   The watcher is restarted when it exits or stays silent, and stopped when the database
   stops. Counters therefore count from when the watch started
   (`cubrid_db_statdump_watch_start_time_seconds`); use `rate()`/`increase()`.
+* **Deadlocks from the event log.** The server writes one `DEADLOCK` entry per deadlock
+  victim and one `LOCK_TIMEOUT` entry per lock timeout to
+  `$CUBRID/log/server/<db>_<boot time>.event` (`<db>_latest.event` links to it). The
+  `lockevent` collector follows that file, reading only what was appended since the last
+  cycle, and counts the entries; see [Deadlocks and lock timeouts](#deadlocks-and-lock-timeouts).
 * **Failures are visible.** Every collector reports its duration and success, so a broken
   source shows up as `cubrid_cms_metrics_collector_success{collector="..."} 0` instead of
   a missing scrape.
@@ -50,9 +56,12 @@ and nothing runs unless `cms_metrics=YES`.
 | `cms_metrics_space_interval` | 5 - 86400 | 60 | Seconds between volume (`spacedb`) collections. |
 | `cms_metrics_auth` | BASIC / NONE | BASIC | HTTP basic authentication with a user of `cm.pass`. |
 | `cms_metrics_cmd_timeout` | 1 - 300 | 10 | Extra seconds a statdump watcher may stay silent before it is restarted. |
+| `cms_metrics_lock_events` | YES / NO | YES | Count the `DEADLOCK` / `LOCK_TIMEOUT` entries of the event log. |
+| `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | Also count deadlock victims by table and/or by client program. |
 
 A value out of range is reported on stderr and replaced by the default; an unknown
-`cms_metrics_auth` keeps authentication on.
+`cms_metrics_auth` keeps authentication on, and an unknown `cms_metrics_lock_event_labels`
+means PROGRAM.
 
 ## Prometheus
 
@@ -79,6 +88,8 @@ scrape_configs:
 | QPS by type | `sum by (db, type) (rate(cubrid_db_queries_total[1m]))` |
 | Buffer hit ratio | `cubrid_db_page_buffer_hit_ratio` |
 | Lock waits / s | `sum by (db) (rate(cubrid_db_lock_waits_total[1m]))` |
+| Deadlock victims (5 min) | `increase(cubrid_db_deadlocks_total[5m])` |
+| Tables in deadlocks (1 h) | `topk(10, increase(cubrid_db_deadlocks_by_table_total[1h]))` |
 | Volume usage | `cubrid_db_volume_used_bytes / cubrid_db_volume_total_bytes` |
 | Busy CAS | `sum by (broker) (cubrid_broker_cas_by_status{status!="IDLE"})` |
 | Broker errors / s | `rate(cubrid_broker_error_queries_total[1m])` |
@@ -99,12 +110,54 @@ When CUBRID heartbeat runs on the host (`ha_mode=on`), the `ha` collector adds:
 Without heartbeat only `cubrid_ha_enabled 0` is exported. Scrape every node and give each
 target a `node` label; the role of a node is `cubrid_ha_is_master`.
 
+## Deadlocks and lock timeouts
+
+CUBRID 11.x `statdump` has no deadlock counter, and the error log is no good source either:
+it writes `-72` (unilaterally aborted) twice per victim and also for aborts that are not
+deadlocks. The event log is exact: the deadlock detector writes one entry per victim
+(`lock_manager.c`, `event_log_start (thread_p, "DEADLOCK")`), lock timeouts one
+`LOCK_TIMEOUT` entry each:
+
+```
+12/01/26 16:13:30.145 - DEADLOCK
+hold:
+  client: DBA@host|broker1_cub_cas_1(194672)
+  lock: X_LOCK (transaction self-lock, mvccid=12108, oid=0|6977|1, table=dba.dl_test)
+  ...
+wait:
+  client: DBA@host|broker1_cub_cas_2(194673) (Deadlock Victim)
+  lock: S_LOCK (transaction self-lock, ..., table=dba.dl_test, wanted=X_LOCK)
+```
+
+The `lockevent` collector, for every `$CUBRID/log/server/<db>_latest.event`:
+
+* exports `cubrid_db_deadlocks_total` (victims), `cubrid_db_lock_timeouts_total` and the time of
+  the last of each;
+* with `cms_metrics_lock_event_labels`, attributes each victim to the table of the lock it
+  waited for (`cubrid_db_deadlocks_by_table_total`) and to its program, the broker name for a
+  CAS (`broker1_cub_cas_2` → `broker1`), else the program name such as `csql`
+  (`cubrid_db_deadlocks_by_program_total`); 50 values per database at most, then `other`;
+* counts **since the server started**: the event file is per server boot, so a new file
+  (server restart) starts the counters from 0, which Prometheus handles as a counter
+  reset, and a cub_manager restart reads the file from the start and gives the same values;
+* follows rotation: past `error_log_size` the server renames the file to `<file>.bak`; the
+  rest of the old file is read through the open descriptor before the new file, and a
+  `.bak` not read yet (two rotations in one cycle) is read as well;
+* uses nothing but the file (no CUBRID API), so it works for any server version that writes
+  this format, and only for databases on the same host.
+
+A victim with a finite lock timeout gets `-966` (the statement fails) instead of `-72`
+(the transaction is aborted); both are one `DEADLOCK` entry. When a server version prints
+`Num_lock_deadlocks` in statdump, that engine counter is exported as
+`cubrid_db_deadlocks_total` and the event log count as `cubrid_db_deadlock_events_total`.
+
 ## Known limitations
 
-* **Deadlocks.** CUBRID 11.5 `statdump` has no deadlock counter, so
-  `cubrid_db_deadlocks_total` is absent there (it is mapped from `Num_lock_deadlocks` /
-  `Num_deadlocks` for versions that print one). Lock contention is visible through
-  `cubrid_db_lock_waits_total` and `cubrid_db_lock_wait_seconds_total`.
+* **Deadlocks after a rotation.** After the event log rotated, a cub_manager restart can
+  only count what is still on disk (the file and its `.bak`), so the counters go down (a
+  counter reset for Prometheus). Three rotations within one collection cycle lose a file;
+  this needs `error_log_size` near its minimum (8000 bytes; the default is 512 MB). Events
+  of a server that does not write the event log (no permission, disk full) are not counted.
 * **Counting while watched.** Execution statistics only count while a statdump watcher
   (or another watcher, or `stats_on=yes`) is attached. Activity during a gap (cub_manager
   stopped, watcher restarting) is not counted; the counters do not reset, so `rate()` just
@@ -139,6 +192,8 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_cms_metrics_collector_duration_seconds` | gauge | collector | Time taken by the last run of the collector. |
 | `cubrid_cms_metrics_collector_success` | gauge | collector | Whether the last run of the collector succeeded. |
 | `cubrid_cms_metrics_collector_errors_total` | counter | collector | Failed runs of the collector. |
+| `cubrid_cms_metrics_lockevent_bytes_read_total` | counter | db | Bytes of the event log read by the lock event collector. |
+| `cubrid_cms_metrics_lockevent_rotations_total` | counter | db | Rotations of the event log (to .bak) the lock event collector followed. |
 | `cubrid_cms_metrics_collect_duration_seconds` | gauge | - | Time taken by the last collection cycle. |
 | `cubrid_cms_metrics_collect_cycles_total` | counter | - | Collection cycles run. |
 | `cubrid_cms_metrics_space_last_collect_timestamp_seconds` | gauge | - | When the volume (space) metrics were last collected, in unix time. |
@@ -247,6 +302,18 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_db_vacuum_log_pages_total` | counter | db | Log pages processed by vacuum. |
 | `cubrid_db_vacuum_log_pages_pending` | gauge | db | Log pages waiting for vacuum. |
 | `cubrid_db_statdump` | untyped | db, stat | Every item of cubrid statdump -c, as printed (counters are cumulative while watched). |
+
+### Database: lock events
+
+| Metric | Type | Labels | Description |
+|---|---|---|---|
+| `cubrid_db_deadlocks_total` | counter | db | Deadlock victims since the server started, from the DEADLOCK entries of the event log. |
+| `cubrid_db_deadlock_events_total` | counter | db | The same, when the engine has its own deadlock counter (statdump `Num_lock_deadlocks`). |
+| `cubrid_db_lock_timeouts_total` | counter | db | Lock timeouts since the server started, from the LOCK_TIMEOUT entries of the event log. |
+| `cubrid_db_deadlock_last_timestamp_seconds` | gauge | db | When the last deadlock victim was chosen, in unix time. |
+| `cubrid_db_lock_timeout_last_timestamp_seconds` | gauge | db | When the last lock timeout happened, in unix time. |
+| `cubrid_db_deadlocks_by_table_total` | counter | db, table | Deadlock victims by the table of the lock the victim waited for (cms_metrics_lock_event_labels TABLE or ALL). |
+| `cubrid_db_deadlocks_by_program_total` | counter | db, program | Deadlock victims by client program, broker name for CAS (PROGRAM or ALL). |
 
 ### HA
 

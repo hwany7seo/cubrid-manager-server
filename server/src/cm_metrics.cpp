@@ -30,6 +30,7 @@
  *   space      ts_dbspaceinfo (cubrid spacedb) every cms_metrics_space_interval
  *   broker     cm_get_broker_info, cm_get_cas_info (broker shared memory)
  *   ha         cub_commdb -N/-L (heartbeat nodes and processes), cub_admin applyinfo
+ *   lockevent  $CUBRID/log/server/<db>_latest.event (DEADLOCK / LOCK_TIMEOUT entries)
  */
 
 #include <string.h>
@@ -60,6 +61,7 @@
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <sys/statvfs.h>
+#include <sys/stat.h>
 #include <dirent.h>
 #if defined (__linux__)
 #include <sys/prctl.h>
@@ -1009,6 +1011,8 @@ struct statdump_watcher
 };
 
 static map<string, statdump_watcher> g_watchers;
+/* databases whose statdump has a deadlock counter (engine with one): see collect_lockevents */
+static set<string> g_engine_deadlock_dbs;
 
 static void
 watcher_stop (statdump_watcher &w)
@@ -1142,6 +1146,8 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
   double now = now_seconds ();
   set<string> wanted;
 
+  g_engine_deadlock_dbs.clear ();
+
   for (size_t i = 0; i < actives.size (); i++)
     {
       wanted.insert (actives[i].name);
@@ -1239,6 +1245,10 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 	      continue;   /* aliases of the same item in different versions */
 	    }
 	  done_metric_label.insert (key);
+	  if (strcmp (statdump_map[k].metric, "cubrid_db_deadlocks_total") == 0)
+	    {
+	      g_engine_deadlock_dbs.insert (db.name);
+	    }
 	  w.add (statdump_map[k].metric, statdump_map[k].type, statdump_map[k].help, ml,
 		 it->second * statdump_map[k].scale);
 	}
@@ -1878,6 +1888,462 @@ collect_brokers (prom_writer &w)
 }
 
 /* ------------------------------------------------------------------------- */
+/* collector: lock events (deadlocks, lock timeouts) from the event log       */
+/* ------------------------------------------------------------------------- */
+
+#if !defined (WINDOWS)
+/*
+ * CUBRID 11.x has no deadlock counter in statdump, but the server writes one
+ * "<time> - DEADLOCK" entry per deadlock victim and one "<time> - LOCK_TIMEOUT"
+ * entry per lock timeout to $CUBRID/log/server/<db>_<boot time>.event, which
+ * <db>_latest.event links to. This collector follows that file, reading only
+ * what was added since the last cycle, and counts the entries. It needs no
+ * CUBRID API: only the file and the documented entry format.
+ *
+ * The counters are "since the server started" (the event file is per server
+ * boot), so they come out the same after a cub_manager restart: a new file
+ * resets them, which Prometheus handles as a counter reset. When the server
+ * rotates the file (it renames it to <file>.bak past error_log_size), the
+ * rest of the old file is read before the new one, and on the first read of
+ * a file its .bak is counted too.
+ */
+
+#define LOCKEVENT_READ_MAX      (4 * 1024 * 1024)	/* per database per cycle */
+#define LOCKEVENT_BAK_READ_MAX  (64 * 1024 * 1024)
+#define LOCKEVENT_LABEL_MAX     50	/* distinct tables / programs per database */
+#define LOCKEVENT_LINE_MAX      (64 * 1024)
+
+struct lockevent_parser
+{
+  /* counters */
+  double deadlocks = 0;
+  double lock_timeouts = 0;
+  double last_deadlock = 0;
+  double last_lock_timeout = 0;
+  map<string, double> by_table;
+  map<string, double> by_program;
+
+  /* the entry being read */
+  int entry = 0;		/* 0 none or other, 1 DEADLOCK, 2 LOCK_TIMEOUT */
+  bool attributed = false;
+  bool in_wait = false;		/* in a "wait:" section of a DEADLOCK entry */
+  bool victim = false;		/* the client of that section is the victim */
+  string program;
+
+  void count_label (map<string, double> &m, const string &value)
+  {
+    string v = value.empty () ? "unknown" : value;
+    if (m.count (v) == 0 && m.size () >= LOCKEVENT_LABEL_MAX)
+      {
+	v = "other";
+      }
+    m[v] += 1;
+  }
+
+  void attribute (const string &table)
+  {
+    count_label (by_table, table);
+    count_label (by_program, program);
+    attributed = true;
+  }
+
+  void end_entry ()
+  {
+    if (entry == 1 && !attributed)
+      {
+	program.clear ();
+	attribute ("");		/* truncated entry: no victim block */
+      }
+    entry = 0;
+  }
+
+  /* "12/01/26 16:13:30.145 - DEADLOCK" */
+  static bool parse_header (const string &line, string &name, double &when)
+  {
+    int mo, d, y, h, mi, s, ms;
+    char rest[32];
+    struct tm tm;
+
+    if (line.size () < 25 || line.size () > 64 || line.compare (21, 3, " - ") != 0)
+      {
+	return false;
+      }
+    if (sscanf (line.c_str (), "%2d/%2d/%2d %2d:%2d:%2d.%3d - %31s", &mo, &d, &y, &h, &mi, &s, &ms, rest) != 8)
+      {
+	return false;
+      }
+    memset (&tm, 0, sizeof (tm));
+    tm.tm_year = y + 100;
+    tm.tm_mon = mo - 1;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = s;
+    tm.tm_isdst = -1;
+    time_t t = mktime (&tm);
+    when = t == (time_t) -1 ? 0 : t + ms / 1000.0;
+    name = rest;
+    return true;
+  }
+
+  /* "broker1_cub_cas_2" -> "broker1"; other programs as they are */
+  static string program_of (const string &line)
+  {
+    size_t bar = line.find ('|');
+    if (bar == string::npos)
+      {
+	return "";
+      }
+    size_t paren = line.find ('(', bar);
+    string prog = line.substr (bar + 1, paren == string::npos ? string::npos : paren - bar - 1);
+    size_t cas = prog.rfind ("_cub_cas_");
+    if (cas != string::npos && cas > 0)
+      {
+	prog.erase (cas);
+      }
+    return prog;
+  }
+
+  /* "lock: S_LOCK (..., table=dba.dl_test, wanted=X_LOCK)" -> "dba.dl_test" */
+  static string table_of (const string &line)
+  {
+    size_t p = line.find ("table=");
+    if (p == string::npos)
+      {
+	return "";
+      }
+    p += 6;
+    size_t e = line.find_first_of (",)", p);
+    return line.substr (p, e == string::npos ? string::npos : e - p);
+  }
+
+  void line (const string &l)
+  {
+    string name;
+    double when;
+
+    if (!l.empty () && isdigit ((unsigned char) l[0]) && parse_header (l, name, when))
+      {
+	end_entry ();
+	if (name == "DEADLOCK")
+	  {
+	    entry = 1;
+	    deadlocks += 1;
+	    last_deadlock = when;
+	  }
+	else if (name == "LOCK_TIMEOUT")
+	  {
+	    entry = 2;
+	    lock_timeouts += 1;
+	    last_lock_timeout = when;
+	  }
+	attributed = in_wait = victim = false;
+	program.clear ();
+	return;
+      }
+    if (entry != 1 || attributed)
+      {
+	return;
+      }
+
+    /* DEADLOCK entry: the victim's "wait:" section names the lock it waited for */
+    if (l == "wait:" || l == "hold:")
+      {
+	in_wait = (l == "wait:");
+	victim = false;
+	return;
+      }
+    size_t i = l.find_first_not_of (' ');
+    if (!in_wait || i == string::npos || i == 0)
+      {
+	return;
+      }
+    if (l.compare (i, 7, "client:") == 0)
+      {
+	victim = l.find ("(Deadlock Victim)") != string::npos;
+	if (victim)
+	  {
+	    program = program_of (l);
+	  }
+      }
+    else if (victim && l.compare (i, 5, "lock:") == 0)
+      {
+	attribute (table_of (l));
+      }
+  }
+};
+
+struct lockevent_file
+{
+  int fd = -1;
+  string path;			/* real path of the file being read */
+  dev_t dev = 0;
+  ino_t ino = 0;
+  off_t offset = 0;
+  string partial;		/* an incomplete last line */
+  double bytes_read = 0;
+  double rotations = 0;
+  lockevent_parser p;
+
+  void close_fd ()
+  {
+    if (fd >= 0)
+      {
+	close (fd);
+	fd = -1;
+      }
+  }
+
+  void feed (const char *buf, size_t n)
+  {
+    bytes_read += n;
+    partial.append (buf, n);
+    size_t start = 0, nl;
+    while ((nl = partial.find ('\n', start)) != string::npos)
+      {
+	p.line (partial.substr (start, nl - start));
+	start = nl + 1;
+      }
+    partial.erase (0, start);
+    if (partial.size () > LOCKEVENT_LINE_MAX)
+      {
+	partial.clear ();	/* a long sql: line; it is not needed */
+      }
+  }
+
+  /* read fd from offset to EOF, at most max bytes; false on a read error */
+  bool read_fd (int rfd, off_t &off, size_t max)
+  {
+    char buf[65536];
+    size_t total = 0;
+
+    while (total < max)
+      {
+	ssize_t n = pread (rfd, buf, sizeof (buf), off);
+	if (n < 0)
+	  {
+	    if (errno == EINTR)
+	      {
+		continue;
+	      }
+	    return false;
+	  }
+	if (n == 0)
+	  {
+	    break;
+	  }
+	feed (buf, (size_t) n);
+	off += n;
+	total += (size_t) n;
+      }
+    return true;
+  }
+
+  void finish_partial ()
+  {
+    if (!partial.empty ())
+      {
+	p.line (partial);
+	partial.clear ();
+      }
+  }
+
+  bool open_path (const string &rp)
+  {
+    struct stat st;
+
+    close_fd ();
+    fd = open (rp.c_str (), O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || fstat (fd, &st) != 0)
+      {
+	close_fd ();
+	return false;
+      }
+    path = rp;
+    dev = st.st_dev;
+    ino = st.st_ino;
+    offset = 0;
+    partial.clear ();
+    return true;
+  }
+
+  /* one cycle: follow the link, handle restart/rotation, read what is new */
+  bool update (const string &link)
+  {
+    char rp[PATH_MAX];
+    struct stat st;
+
+    if (realpath (link.c_str (), rp) == NULL)
+      {
+	return false;
+      }
+
+    if (fd < 0 || path != rp)
+      {
+	/* first read, or the server restarted: a new file, counters from 0 */
+	p = lockevent_parser ();
+	if (!open_path (rp))
+	  {
+	    return false;
+	  }
+	int bfd = open ((path + ".bak").c_str (), O_RDONLY | O_CLOEXEC);
+	if (bfd >= 0)
+	  {
+	    off_t boff = 0;
+	    read_fd (bfd, boff, LOCKEVENT_BAK_READ_MAX);
+	    finish_partial ();
+	    close (bfd);
+	  }
+      }
+    else if (stat (path.c_str (), &st) == 0 && (st.st_ino != ino || st.st_dev != dev))
+      {
+	/*
+	 * rotated: finish the old file through the open fd, then the new one. When
+	 * it rotated twice since the last cycle, <file>.bak is a file never read:
+	 * read it too. A third rotation within one cycle loses a file; that needs
+	 * an error_log_size near its minimum and a burst of entries.
+	 */
+	dev_t old_dev = dev;
+	ino_t old_ino = ino;
+	struct stat bst;
+
+	read_fd (fd, offset, LOCKEVENT_BAK_READ_MAX);
+	finish_partial ();
+	string bak = path + ".bak";
+	if (stat (bak.c_str (), &bst) == 0 && (bst.st_ino != old_ino || bst.st_dev != old_dev))
+	  {
+	    int bfd = open (bak.c_str (), O_RDONLY | O_CLOEXEC);
+	    if (bfd >= 0)
+	      {
+		off_t boff = 0;
+		read_fd (bfd, boff, LOCKEVENT_BAK_READ_MAX);
+		finish_partial ();
+		close (bfd);
+	      }
+	  }
+	rotations++;
+	if (!open_path (path))
+	  {
+	    return false;
+	  }
+      }
+
+    if (fstat (fd, &st) == 0 && st.st_size < offset)
+      {
+	offset = 0;		/* truncated */
+	partial.clear ();
+      }
+    return read_fd (fd, offset, LOCKEVENT_READ_MAX);
+  }
+};
+
+static map<string, lockevent_file> g_lockevents;
+
+static bool
+collect_lockevents (prom_writer &w)
+{
+  string dir = string (sco.szCubrid) + "/log/server";
+  const string suffix = "_latest.event";
+  set<string> found;
+  bool ok = true;
+  DIR *dp;
+  struct dirent *de;
+
+  dp = opendir (dir.c_str ());
+  if (dp == NULL)
+    {
+      return false;
+    }
+  while ((de = readdir (dp)) != NULL)
+    {
+      string n = de->d_name;
+      if (n.size () > suffix.size () && n.compare (n.size () - suffix.size (), suffix.size (), suffix) == 0)
+	{
+	  found.insert (n.substr (0, n.size () - suffix.size ()));
+	}
+    }
+  closedir (dp);
+
+  for (map<string, lockevent_file>::iterator it = g_lockevents.begin (); it != g_lockevents.end ();)
+    {
+      if (found.count (it->first) == 0)
+	{
+	  it->second.close_fd ();
+	  g_lockevents.erase (it++);
+	}
+      else
+	{
+	  ++it;
+	}
+    }
+
+  bool by_table = sco.iMetricsLockEventLabels & METRICS_LOCK_LABEL_TABLE;
+  bool by_program = sco.iMetricsLockEventLabels & METRICS_LOCK_LABEL_PROGRAM;
+
+  for (set<string>::iterator dbit = found.begin (); dbit != found.end (); ++dbit)
+    {
+      const string &db = *dbit;
+      lockevent_file &f = g_lockevents[db];
+      label_list lb = L ("db", db);
+
+      if (!f.update (dir + "/" + db + suffix))
+	{
+	  /* the link of a removed database, or no permission */
+	  if (f.fd < 0)
+	    {
+	      g_lockevents.erase (db);
+	      continue;
+	    }
+	  ok = false;
+	}
+
+      const lockevent_parser &p = f.p;
+      /* the engine counter, when there is one, keeps the plain name (see statdump_map) */
+      const char *dl_name = g_engine_deadlock_dbs.count (db) ? "cubrid_db_deadlock_events_total"
+			    : "cubrid_db_deadlocks_total";
+      w.add (dl_name, "counter",
+	     "Deadlock victims since the server started, from the DEADLOCK entries of the event log.", lb, p.deadlocks);
+      w.add ("cubrid_db_lock_timeouts_total", "counter",
+	     "Lock timeouts since the server started, from the LOCK_TIMEOUT entries of the event log.", lb,
+	     p.lock_timeouts);
+      if (p.last_deadlock > 0)
+	{
+	  w.add ("cubrid_db_deadlock_last_timestamp_seconds", "gauge",
+		 "When the last deadlock victim was chosen, in unix time.", lb, p.last_deadlock);
+	}
+      if (p.last_lock_timeout > 0)
+	{
+	  w.add ("cubrid_db_lock_timeout_last_timestamp_seconds", "gauge",
+		 "When the last lock timeout happened, in unix time.", lb, p.last_lock_timeout);
+	}
+      if (by_table)
+	{
+	  for (map<string, double>::const_iterator t = p.by_table.begin (); t != p.by_table.end (); ++t)
+	    {
+	      w.add ("cubrid_db_deadlocks_by_table_total", "counter",
+		     "Deadlock victims by the table of the lock the victim waited for (50 tables at most, then \"other\").",
+		     L ("db", db, "table", t->first), t->second);
+	    }
+	}
+      if (by_program)
+	{
+	  for (map<string, double>::const_iterator t = p.by_program.begin (); t != p.by_program.end (); ++t)
+	    {
+	      w.add ("cubrid_db_deadlocks_by_program_total", "counter",
+		     "Deadlock victims by client program (broker name for CAS; 50 at most, then \"other\").",
+		     L ("db", db, "program", t->first), t->second);
+	    }
+	}
+      w.add ("cubrid_cms_metrics_lockevent_bytes_read_total", "counter",
+	     "Bytes of the event log read by the lock event collector.", lb, f.bytes_read);
+      w.add ("cubrid_cms_metrics_lockevent_rotations_total", "counter",
+	     "Rotations of the event log (to .bak) the lock event collector followed.", lb, f.rotations);
+    }
+  return ok;
+}
+#endif
+
+/* ------------------------------------------------------------------------- */
 /* collector thread                                                           */
 /* ------------------------------------------------------------------------- */
 
@@ -1942,6 +2408,13 @@ collect_once (void)
   {
     return collect_ha (w);
   });
+  if (sco.iMetricsLockEvents == TRUE)
+    {
+      timed ("lockevent", [&]()
+      {
+	return collect_lockevents (w);
+      });
+    }
 #endif
 
   if (g_space_time == 0 || t0 - g_space_time >= sco.iMetricsSpaceInterval)

@@ -277,6 +277,8 @@ uReadSystemConfig (void)
   sco.iMetricsSpaceInterval = DEFAULT_METRICS_SPACE_INTERVAL;
   sco.iMetricsAuth = TRUE;
   sco.iMetricsCmdTimeout = DEFAULT_METRICS_CMD_TIMEOUT;
+  sco.iMetricsLockEvents = TRUE;
+  sco.iMetricsLockEventLabels = DEFAULT_METRICS_LOCK_LABELS;
   sco.iHttpTimeout = 30;
   sco.iAsyncJobTtlSec = DEFAULT_ASYNC_JOB_TTL_SEC;
   sco.iMaxNumAsyncTask = DEFAULT_MAX_NUM_ASYNC_TASK;
@@ -457,6 +459,39 @@ uReadSystemConfig (void)
 	{
 	  sco.iMetricsCmdTimeout = metrics_conf_int (ent_name, ent_val, MIN_METRICS_CMD_TIMEOUT, MAX_METRICS_CMD_TIMEOUT,
 				   DEFAULT_METRICS_CMD_TIMEOUT);
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_lock_events") == 0)
+	{
+	  sco.iMetricsLockEvents = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_lock_event_labels") == 0)
+	{
+	  if (strcasecmp (ent_val, "none") == 0)
+	    {
+	      sco.iMetricsLockEventLabels = 0;
+	    }
+	  else if (strcasecmp (ent_val, "table") == 0)
+	    {
+	      sco.iMetricsLockEventLabels = METRICS_LOCK_LABEL_TABLE;
+	    }
+	  else if (strcasecmp (ent_val, "program") == 0)
+	    {
+	      sco.iMetricsLockEventLabels = METRICS_LOCK_LABEL_PROGRAM;
+	    }
+	  else if (strcasecmp (ent_val, "all") == 0)
+	    {
+	      sco.iMetricsLockEventLabels = METRICS_LOCK_LABEL_TABLE | METRICS_LOCK_LABEL_PROGRAM;
+	    }
+	  else
+	    {
+	      char err_buf[DBMT_ERROR_MSG_SIZE];
+
+	      snprintf (err_buf, DBMT_ERROR_MSG_SIZE,
+			"CUBRID Manager Server : invalid cms_metrics_lock_event_labels in cm.conf (%s). "
+			"It must be NONE, TABLE, PROGRAM or ALL. Using PROGRAM.\n", ent_val);
+	      ut_record_cubrid_utility_log_stderr (err_buf);
+	      sco.iMetricsLockEventLabels = DEFAULT_METRICS_LOCK_LABELS;
+	    }
 	}
       else if (strcasecmp (ent_name, "cms_metrics_auth") == 0)
 	{
