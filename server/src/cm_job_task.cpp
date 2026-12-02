@@ -195,6 +195,9 @@ typedef struct
   char ip[64];
   char state[64];
   int priority;
+  int has_score;        /* score and missed_heartbeat are known (verbose list) */
+  int score;
+  int missed_heartbeat;
 } T_HA_NODE_INFO;
 
 typedef struct
@@ -327,7 +330,7 @@ static int parse_ha_node_to_all_info_array (char *buf, T_HA_SERVER_INFO_ALL **al
     int *node_alloc, char *_dbmt_error);
 static int is_name_in_list (char *dbname, char *dblist);
 static int cmd_heartbeat_list (T_HA_SERVER_INFO_ALL **all_info,
-			       int get_all_dbmode, char *dblist, char *_dbmt_error);
+			       int get_all_dbmode, char *dblist, int verbose, char *_dbmt_error);
 static int cmd_heartbeat_act (char *_dbmt_error);
 static int cmd_heartbeat_deact (char *_dbmt_error);
 static int cmd_changemode (char *dbname, char *modify, char *force,
@@ -1045,6 +1048,8 @@ ts2_get_unicas_info (nvplist *in, nvplist *out, char *_dbmt_error)
 	      nv_add_nvp_int (out, "pid", uc_info.br_info[i].pid);
 	      nv_add_nvp_int (out, "port", uc_info.br_info[i].port);
 	      nv_add_nvp_int (out, "as", uc_info.br_info[i].num_as);
+	      nv_add_nvp_int (out, "min_as", uc_info.br_info[i].min_as);
+	      nv_add_nvp_int (out, "max_as", uc_info.br_info[i].max_as);
 	      nv_add_nvp_int (out, "jq", uc_info.br_info[i].num_job_q);
 #ifdef GET_PSINFO
 	      nv_add_nvp_int (out, "thr", uc_info.br_info[i].num_thr);
@@ -1543,6 +1548,10 @@ ts2_get_broker_status (nvplist *in, nvplist *out, char *_dbmt_error)
 			       "%02d/%02d/%02d %02d:%02d:%02d", NV_ADD_DATE_TIME);
 	      /* add "as_client_ip" nvp. */
 	      nv_add_nvp (out, "as_client_ip", as_info_set.as_info[i].clt_ip_addr);
+	      /* raw values for /metrics: counters as kept by the CAS, times in unix seconds */
+	      nv_add_nvp_int64 (out, "as_num_requests_received", as_info_set.as_info[i].num_requests_received);
+	      nv_add_nvp_int64 (out, "as_num_interrupts", as_info_set.as_info[i].num_interrupts);
+	      nv_add_nvp_int64 (out, "as_last_access_epoch", (int64_t) as_info_set.as_info[i].last_access_time);
 	      nv_add_nvp (out, "close", "asinfo");
 	    }
 	  for (i = 0; i < job_info_set.num_info; i++)
@@ -1557,6 +1566,7 @@ ts2_get_broker_status (nvplist *in, nvplist *out, char *_dbmt_error)
 	      snprintf (buf, sizeof (buf) - 1, "%s:%s",
 			job_info_set.job_info[i].script, job_info_set.job_info[i].prgname);
 	      nv_add_nvp (out, "job_request", buf);
+	      nv_add_nvp_int64 (out, "job_recv_epoch", (int64_t) job_info_set.job_info[i].recv_time);
 	      nv_add_nvp (out, "close", "jobinfo");
 	    }
 	  cm_cas_info_free (&as_info_set, &job_info_set);
@@ -4938,9 +4948,16 @@ ts_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
   T_CM_ERROR err_buf;
   int retval = -1;
   T_DB_SERVICE_MODE db_mode;
+  char *allitems_val;
+  bool allitems;
+  vector<pair<string, string> > items;
 
   memset (&exec_stat, 0, sizeof (T_CM_DB_EXEC_STAT));
   memset (&err_buf, 0, sizeof (T_CM_ERROR));
+
+  /* allitems:y adds every item printed by cubrid statdump, as printed, in a "statitems" block */
+  allitems_val = nv_get_val (req, "allitems");
+  allitems = (allitems_val != NULL && strcmp (allitems_val, "y") == 0);
 
   /* check the parameters of input. */
   if ((dbname = nv_get_val (req, "dbname")) == NULL)
@@ -4962,11 +4979,18 @@ ts_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
   if (ha_mode != 0)
     {
       append_host_to_dbname (dbname_at_hostname, dbname, sizeof (dbname_at_hostname));
-      retval = cms_get_db_exec_stat (dbname_at_hostname, &exec_stat, &err_buf);
     }
   else
     {
-      retval = cms_get_db_exec_stat (dbname, &exec_stat, &err_buf);
+      strcpy_limit (dbname_at_hostname, dbname, sizeof (dbname_at_hostname));
+    }
+  if (allitems)
+    {
+      retval = cms_get_db_exec_stat_items (dbname_at_hostname, &exec_stat, items, &err_buf);
+    }
+  else
+    {
+      retval = cms_get_db_exec_stat (dbname_at_hostname, &exec_stat, &err_buf);
     }
 
   /* call cms_get_db_exec_stat to get stat infomation. */
@@ -5091,6 +5115,16 @@ ts_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
 
   /* Other statistics */
   nv_add_nvp_int64 (res, "data_page_buffer_hit_ratio", exec_stat.pb_hit_ratio);
+
+  if (allitems)
+    {
+      nv_add_nvp (res, "open", "statitems");
+      for (size_t i = 0; i < items.size (); i++)
+	{
+	  nv_add_nvp (res, items[i].first.c_str (), items[i].second.c_str ());
+	}
+      nv_add_nvp (res, "close", "statitems");
+    }
 
   retval = ERR_NO_ERROR;
 
@@ -12375,6 +12409,7 @@ print_db_stat_to_res (T_CM_DB_PROC_STAT *db_stat, nvplist *res)
 {
   nv_add_nvp (res, "open", "dbstat");
   nv_add_nvp (res, "dbname", db_stat->name);
+  nv_add_nvp_int (res, "pid", db_stat->stat.pid);
   nv_add_nvp_int64 (res, "cpu_kernel", db_stat->stat.cpu_kernel);
   nv_add_nvp_int64 (res, "cpu_user", db_stat->stat.cpu_user);
   nv_add_nvp_int64 (res, "mem_physical", db_stat->stat.mem_physical);
@@ -12388,8 +12423,12 @@ ts_heartbeat_list (nvplist *req, nvplist *res, char *_dbmt_error)
   T_HA_SERVER_INFO_ALL *all_info = NULL;
   char *dbmodeall = NULL;
   char *dblist = NULL;
+  char *verbose = NULL;
   int get_all_dbmode = 0;
   int retval = ERR_NO_ERROR;
+
+  /* verbose:y adds the heartbeat score and the missed heartbeats of each node */
+  verbose = nv_get_val (req, "verbose");
 
   if ((dbmodeall = nv_get_val (req, "dbmodeall")) != NULL)
     {
@@ -12420,7 +12459,7 @@ ts_heartbeat_list (nvplist *req, nvplist *res, char *_dbmt_error)
 
   if ((retval =
 	       cmd_heartbeat_list (&all_info, get_all_dbmode, dblist,
-				   _dbmt_error)) != ERR_NO_ERROR)
+				   (verbose != NULL && strcmp (verbose, "y") == 0), _dbmt_error)) != ERR_NO_ERROR)
     {
       goto error_return;
     }
@@ -13168,7 +13207,7 @@ _get_block_from_log (FILE *fp, char *block_buf, int len)
 
 static int
 cmd_heartbeat_list (T_HA_SERVER_INFO_ALL **all_info, int get_all_dbmode,
-		    char *dblist, char *_dbmt_error)
+		    char *dblist, int verbose, char *_dbmt_error)
 {
   char cmd_name[CUBRID_CMD_NAME_LEN];
   const char *argv[6];
@@ -13184,6 +13223,10 @@ cmd_heartbeat_list (T_HA_SERVER_INFO_ALL **all_info, int get_all_dbmode,
   argv[argc++] = cmd_name;
   argv[argc++] = PRINT_CMD_HEARTBEAT;
   argv[argc++] = PRINT_CMD_LIST;
+  if (verbose)
+    {
+      argv[argc++] = "-v";
+    }
   argv[argc++] = NULL;
 
   gen_tempfile_path (cubrid_err_file, sco.dbmt_tmp_dir, "heartbeat_list_err", TS_HEARTBEAT_LIST, PATH_MAX);
@@ -13295,6 +13338,11 @@ print_dbinfo_list_to_res (T_HA_SERVER_INFO_ALL *all_info, nvplist *res)
 	  nv_add_nvp (res, "ip", node_info_t->ip);
 	  nv_add_nvp_int (res, "priority", node_info_t->priority);
 	  nv_add_nvp (res, "state", node_info_t->state);
+	  if (node_info_t->has_score)
+	    {
+	      nv_add_nvp_int (res, "score", node_info_t->score);
+	      nv_add_nvp_int (res, "missed_heartbeat", node_info_t->missed_heartbeat);
+	    }
 	}
       nv_add_nvp (res, "close", "node");
     }
@@ -13851,6 +13899,7 @@ parse_ha_node_to_all_info_array (char *buf, T_HA_SERVER_INFO_ALL **all_info,
       return ERR_NO_ERROR;
     }
 
+  memset (node_info_t, 0, sizeof (T_HA_NODE_INFO));
   strcpy_limit (node_info_t->hostname, tok[1],
 		sizeof (node_info_t->hostname));
 
@@ -13887,6 +13936,7 @@ record_ha_topology_to_struct (FILE *infile, int get_all_dbmode, char *dblist,
   int nalloc = 15;
   int nproc_alloc = 20;
   int node_alloc = 10;
+  int cur_node = -1;		/* node the "- ..." detail lines belong to */
   int retval = ERR_NO_ERROR;
 
   /* Create a dbproc info list which contains all the info about the HA-Process. */
@@ -13908,7 +13958,31 @@ record_ha_topology_to_struct (FILE *infile, int get_all_dbmode, char *dblist,
 
   while (fgets (buf, sizeof (buf), infile))
     {
+      ha_elem_name[0] = '\0';	/* a blank line has no element */
       sscanf (buf, "%63s", ha_elem_name);
+      if (strcmp (ha_elem_name, "-") == 0)
+	{
+	  /* "- score N" / "- missed heartbeat N" under a node (heartbeat list -v) */
+	  int v;
+	  if (cur_node >= 0 && cur_node < (*all_info)->num_nodeinfo)
+	    {
+	      T_HA_NODE_INFO *n = & ((*all_info)->node_info[cur_node]);
+	      if (sscanf (buf, " - score %d", &v) == 1)
+		{
+		  n->score = v;
+		  n->has_score = 1;
+		}
+	      else if (sscanf (buf, " - missed heartbeat %d", &v) == 1)
+		{
+		  n->missed_heartbeat = v;
+		}
+	    }
+	  continue;
+	}
+      if (strcmp (ha_elem_name, "HA-Process") == 0)
+	{
+	  cur_node = -1;
+	}
       if (strcmp (ha_elem_name, "HA-Node") == 0)
 	{
 	  char tok[4][64] = { {0}, {0}, {0}, {0} };
@@ -13928,8 +14002,10 @@ record_ha_topology_to_struct (FILE *infile, int get_all_dbmode, char *dblist,
 	}
       else if (strcmp (ha_elem_name, "Node") == 0)
 	{
+	  int before = (*all_info)->num_nodeinfo;
 	  parse_ha_node_to_all_info_array (buf, all_info, &node_alloc,
 					   _dbmt_error);
+	  cur_node = ((*all_info)->num_nodeinfo > before) ? (*all_info)->num_nodeinfo - 1 : -1;
 	}
       else if (strcmp (ha_elem_name, "Applylogdb") == 0 ||
 	       strcmp (ha_elem_name, "Copylogdb") == 0 ||
@@ -18035,6 +18111,8 @@ ts_start_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
    */
   bool too_many = false;
   bool inserted = false;
+  int running_pid = -1;
+  time_t running_started = 0;
 
 #if !defined (WINDOWS)
   {
@@ -18064,6 +18142,13 @@ ts_start_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
 
     _reap_dead_statdump_entries ();
 
+    map <string, T_STATDUMP_STAT>::iterator running = statdump_daemon.find (raw_dbname);
+    if (running != statdump_daemon.end () && running->second.status == STATD_RUNNING)
+      {
+	running_pid = (running->second.worker_pid > 0) ? running->second.worker_pid : running->second.pid;
+	running_started = running->second.started;
+      }
+
     if (statdump_daemon.size () >= MAX_STATDUMP_PROC)
       {
 	too_many = true;
@@ -18091,6 +18176,12 @@ ts_start_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
   if (!inserted)
     {
       nv_update_val (res, "note", "already running");
+      if (running_pid > 0)
+	{
+	  /* the statdump that runs, so that a caller can tell how long it has been watching */
+	  nv_add_nvp_int (res, "pid", running_pid);
+	  nv_add_nvp_int64 (res, "started", (int64_t) running_started);
+	}
       return -1;
     }
 
@@ -18186,6 +18277,7 @@ ts_start_statdump (nvplist *req, nvplist *res, char *_dbmt_error)
     nv_update_val (res, "note", raw_dbname);
     nv_update_val (res, "status", "success");
     nv_add_nvp_int (res, "pid", (worker_pid > 0) ? worker_pid : ret_val);
+    nv_add_nvp_int64 (res, "started", (int64_t) time (NULL));
   }
 
   return 0;

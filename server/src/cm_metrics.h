@@ -30,12 +30,10 @@
  *   cms_metrics_interval         seconds between collections, default 15
  *   cms_metrics_space_interval   seconds between spacedb runs, default 60
  *   cms_metrics_auth             BASIC (a cm.pass user) / NONE, default BASIC
- *   cms_metrics_cmd_timeout      extra seconds a statdump watcher may stay silent
  *   cms_metrics_lock_events      YES/NO, default YES: count DEADLOCK and LOCK_TIMEOUT
  *                                entries of $CUBRID/log/server/<db>_latest.event
  *   cms_metrics_lock_event_labels NONE/TABLE/PROGRAM/ALL, default PROGRAM: the
  *                                per-table / per-program deadlock series to expose
- *                                before it is restarted, default 10
  */
 
 #ifndef _CM_METRICS_H_
@@ -45,9 +43,6 @@
 #define MIN_METRICS_INTERVAL              5
 #define MAX_METRICS_INTERVAL              3600
 #define DEFAULT_METRICS_SPACE_INTERVAL    60
-#define DEFAULT_METRICS_CMD_TIMEOUT       10
-#define MIN_METRICS_CMD_TIMEOUT           1
-#define MAX_METRICS_CMD_TIMEOUT           300
 
 /* cms_metrics_lock_event_labels, a bit set */
 #define METRICS_LOCK_LABEL_TABLE          1

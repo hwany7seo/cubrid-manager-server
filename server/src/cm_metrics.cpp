@@ -25,11 +25,11 @@
  * Collectors (all run in the one collector thread, never in a request thread):
  *   cms        version, start time (static)
  *   host       /proc/stat, /proc/meminfo, /proc/loadavg, /proc/uptime, statvfs
- *   database   ts_startinfo, cms_get_db_proc_stat_all, /proc/<pid>/...
- *   statdump   a `cub_admin statdump -c -i 5 <db>` watcher per active database
- *   space      ts_dbspaceinfo (cubrid spacedb) every cms_metrics_space_interval
- *   broker     cm_get_broker_info, cm_get_cas_info (broker shared memory)
- *   ha         cub_commdb -N/-L (heartbeat nodes and processes), cub_admin applyinfo
+ *   database   tasks startinfo, getdbprocstat; /proc/<pid>/...
+ *   statdump   tasks start_statdump (keeps the statistics on), statdump allitems:y
+ *   space      task dbspaceinfo (cubrid spacedb) every cms_metrics_space_interval
+ *   broker     tasks getbrokersinfo, getbrokerstatus; /proc/<pid>/stat for CPU
+ *   ha         tasks heartbeatlist verbose:y, gethaapplyinfo
  *   lockevent  the .event file the server has open (/proc/<pid>/fd), else
  *              $CUBRID/log/server/<db>_latest.event (DEADLOCK / LOCK_TIMEOUT entries)
  */
@@ -56,40 +56,31 @@
 #if !defined (WINDOWS)
 #include <unistd.h>
 #include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <sys/time.h>
 #include <sys/statvfs.h>
 #include <sys/stat.h>
 #include <dirent.h>
-#if defined (__linux__)
-#include <sys/prctl.h>
-#endif
 #endif
 
 #include "json/json.h"
 #include "cm_log.h"
 #include "cm_porting.h"
 #include "cm_config.h"
-#include "cm_stat.h"
-#include "cm_dep.h"
-#include "cm_server_util.h"
-#include "cm_job_task.h"
-#include "cm_cmd_exec.h"
-#include "cm_user.h"
-#include "cm_text_encryption.h"
 #include "cm_metrics.h"
+/*
+ * Everything about CUBRID comes through the CMS tasks of cm_metrics_source.h.
+ * No cm_common (engine) header here: this file is built without that include
+ * directory, so that /metrics cannot call the engine directly.
+ */
+#include "cm_metrics_source.h"
 
 using namespace std;
 
-/* defined in cm_server_interface.cpp */
-int json_to_nv (Json::Value &root, const char *name, nvplist *nv);
-int nv_to_json (nvplist *ref, char *value, int &index, Json::Value &root);
+#define METRICS_STR1(x) #x
+#define METRICS_STR(x) METRICS_STR1(x)
 
 #define METRICS_CONTENT_TYPE "text/plain; version=0.0.4; charset=utf-8"
-#define METRICS_CMD_OUTPUT_MAX (4 * 1024 * 1024)
 
 /* ------------------------------------------------------------------------- */
 /* Prometheus text format writer                                              */
@@ -295,46 +286,6 @@ static double g_space_time = 0;
 /* helpers                                                                    */
 /* ------------------------------------------------------------------------- */
 
-/*
- * call_task () - run a CMS task (T_TASK_FUNC) with a JSON request and convert
- * its nvplist response to JSON, as cm_mon_stat.cpp does.
- */
-static bool
-call_task (Json::Value &req, Json::Value &res, T_TASK_FUNC func, string &errmsg)
-{
-  bool ret = false;
-  nvplist *cli_request = nv_create (5, NULL, "\n", ":", "\n");
-  nvplist *cli_response = nv_create (5, NULL, "\n", ":", "\n");
-
-  if (cli_request == NULL || cli_response == NULL)
-    {
-      nv_destroy (cli_request);
-      nv_destroy (cli_response);
-      return false;
-    }
-
-  try
-    {
-      int index = 0;
-      char dbmt_error[DBMT_ERROR_MSG_SIZE];
-      dbmt_error[0] = '\0';
-
-      json_to_nv (req, NULL, cli_request);
-      int retval = (*func) (cli_request, cli_response, dbmt_error);
-      nv_to_json (cli_response, NULL, index, res);
-      res["retval"] = retval;
-      errmsg = dbmt_error;
-      ret = (retval == 1 || retval == ERR_NO_ERROR);
-    }
-  catch (exception &)
-    {
-      ret = false;
-    }
-  nv_destroy (cli_request);
-  nv_destroy (cli_response);
-  return ret;
-}
-
 static double
 json_num (const Json::Value &v)
 {
@@ -369,76 +320,6 @@ is_safe_name (const string &s)
 }
 
 #if !defined (WINDOWS)
-/*
- * spawn_child () - start argv[0] (no shell) with its stdout on a non-blocking
- * pipe; stdin and stderr go to /dev/null. Returns the pid, or -1.
- *
- * On Linux the child gets SIGTERM when cub_manager exits, however it exits
- * (PR_SET_PDEATHSIG), so that no watcher outlives it: the CUBRID utilities
- * ignore SIGPIPE and would keep running, and keep the database connection,
- * after the reader of their output is gone.
- */
-static pid_t
-spawn_child (const vector<string> &args, int &out_fd)
-{
-  int pipefd[2];
-  vector<char *> argv;
-  pid_t pid;
-  pid_t parent = getpid ();
-
-  out_fd = -1;
-  for (size_t i = 0; i < args.size (); i++)
-    {
-      argv.push_back (const_cast<char *> (args[i].c_str ()));
-    }
-  argv.push_back (NULL);
-
-  if (pipe (pipefd) < 0)
-    {
-      return -1;
-    }
-
-  pid = fork ();
-  if (pid < 0)
-    {
-      close (pipefd[0]);
-      close (pipefd[1]);
-      return -1;
-    }
-
-  if (pid == 0)
-    {
-      /* child: only async-signal-safe calls until execv () */
-      int devnull = open ("/dev/null", O_RDWR);
-      dup2 (pipefd[1], STDOUT_FILENO);
-      if (devnull >= 0)
-	{
-	  dup2 (devnull, STDIN_FILENO);
-	  dup2 (devnull, STDERR_FILENO);
-	}
-      for (int fd = 3; fd < 1024; fd++)
-	{
-	  close (fd);
-	}
-      signal (SIGPIPE, SIG_DFL);
-#if defined (__linux__)
-      prctl (PR_SET_PDEATHSIG, SIGTERM);
-      if (getppid () != parent)
-	{
-	  _exit (1);		/* cub_manager exited before prctl () */
-	}
-#endif
-      execv (argv[0], &argv[0]);
-      _exit (127);
-    }
-
-  close (pipefd[1]);
-  fcntl (pipefd[0], F_SETFL, fcntl (pipefd[0], F_GETFL, 0) | O_NONBLOCK);
-  fcntl (pipefd[0], F_SETFD, FD_CLOEXEC);
-  out_fd = pipefd[0];
-  return pid;
-}
-
 static bool
 read_file (const string &path, string &content)
 {
@@ -659,7 +540,7 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
   set<string> active_set;
 
   actives.clear ();
-  if (!call_task (req, res, ts_startinfo, errmsg))
+  if (!metrics_call_task ("startinfo", req, res, errmsg))
     {
       LOG_WARN ("metrics: startinfo failed: %s", errmsg.c_str ());
       return false;
@@ -690,22 +571,9 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 	  if (up && is_safe_name (name))
 	    {
 	      active_db adb;
-	      char namebuf[DB_NAME_LEN + MAXHOSTNAMELEN];
-	      strcpy_limit (namebuf, name.c_str (), sizeof (namebuf));
 
 	      adb.name = name;
-	      adb.ha_mode = 0;
-	      cms_database_mode (namebuf, &adb.ha_mode);
-	      if (adb.ha_mode != 0)
-		{
-		  char at_host[DB_NAME_LEN + MAXHOSTNAMELEN];
-		  append_host_to_dbname (at_host, name.c_str (), sizeof (at_host));
-		  adb.target = at_host;
-		}
-	      else
-		{
-		  adb.target = name;
-		}
+	      metrics_db_target (name, adb.target, adb.ha_mode);
 	      actives.push_back (adb);
 	      w.add ("cubrid_db_ha_mode", "gauge", "Whether the database runs in HA mode (1) or not (0).",
 		     L ("db", name), adb.ha_mode);
@@ -716,13 +584,13 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
   w.add ("cubrid_databases", "gauge", "Number of databases by state.", L ("state", "active"), (double) actives.size ());
 
 #if !defined (WINDOWS)
-  /* server processes */
-  T_CM_ERROR err;
-  memset (&err, 0, sizeof (err));
-  T_CM_DB_PROC_STAT_ALL *all = cms_get_db_proc_stat_all (&err);
+  /* server processes: the pid of each from the getdbprocstat task, the rest from /proc/<pid> */
+  Json::Value preq, pres;
+  string perr;
   g_db_server_pids.clear ();
-  if (all != NULL)
+  if (metrics_call_task ("getdbprocstat", preq, pres, perr) && pres.isMember ("dbstat"))
     {
+      const Json::Value &all = pres["dbstat"];
       double tck = (double) sysconf (_SC_CLK_TCK);
       double page = (double) sysconf (_SC_PAGESIZE);
       double btime = 0;
@@ -741,14 +609,13 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 	    }
 	}
 
-      for (int i = 0; i < all->num_stat; i++)
+      for (unsigned int i = 0; i < all.size (); i++)
 	{
-	  T_CM_DB_PROC_STAT *s = &all->db_stats[i];
-	  int pid = s->stat.pid;
-	  string db = s->name;
+	  int pid = (int) json_num (all[i]["pid"]);
+	  string db = all[i]["dbname"].asString ();
 	  string base = "/proc/" + itos (pid);
 
-	  if (pid <= 0)
+	  if (pid <= 0 || db.empty ())
 	    {
 	      continue;
 	    }
@@ -813,7 +680,6 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 		     L ("db", db), nfd);
 	    }
 	}
-      cms_db_proc_stat_all_free (all);
     }
 #endif
   return true;
@@ -921,254 +787,45 @@ static const struct
   { "Num_vacuum_log_pages_to_vacuum", "cubrid_db_vacuum_log_pages_pending", "gauge", "Log pages waiting for vacuum.", NULL, NULL, 1 },
 };
 
-/*
- * parse_statdump () - collect "Name = value" lines of `cubrid statdump`.
- * Lines of the per-module tables (names with commas, headers) are skipped.
- */
-static void
-parse_statdump (const string &out, vector<pair<string, double> > &items)
-{
-  istringstream is (out);
-  string line;
-  set<string> seen;
-
-  while (getline (is, line))
-    {
-      size_t eq = line.find ('=');
-      if (eq == string::npos)
-	{
-	  continue;
-	}
-      string name = line.substr (0, eq);
-      string val = line.substr (eq + 1);
-      size_t b = name.find_first_not_of (" \t");
-      size_t e = name.find_last_not_of (" \t");
-      if (b == string::npos)
-	{
-	  continue;
-	}
-      name = name.substr (b, e - b + 1);
-
-      bool good = isalpha ((unsigned char) name[0]) != 0;
-      for (size_t i = 0; good && i < name.size (); i++)
-	{
-	  char c = name[i];
-	  if (! (isalnum ((unsigned char) c) || c == '_' || c == '-'))
-	    {
-	      good = false;
-	    }
-	}
-      if (!good || seen.count (name) > 0)
-	{
-	  continue;
-	}
-
-      char *endp = NULL;
-      const char *vs = val.c_str ();
-      while (*vs == ' ' || *vs == '\t')
-	{
-	  vs++;
-	}
-      double v = strtod (vs, &endp);
-      if (endp == vs)
-	{
-	  continue;
-	}
-      while (*endp == ' ' || *endp == '\t' || *endp == '\r')
-	{
-	  endp++;
-	}
-      if (*endp != '\0')
-	{
-	  continue;
-	}
-      seen.insert (name);
-      items.push_back (make_pair (name, v));
-    }
-}
 
 #if !defined (WINDOWS)
 /*
- * statdump watchers
- *
  * The server counts its global statistics only while a client watches them
- * (perfmon n_watchers > 0, or the hidden stats_on parameter), so a one-shot
- * `cubrid statdump` always reads zeros. For every active database a
- * `cubrid statdump -c -i STATDUMP_WATCH_INTERVAL <db>` child is kept running:
- * it keeps the statistics on and prints a cumulative block every interval.
- * The collector drains its pipe and parses the latest complete block.
+ * (perfmon n_watchers > 0), so a one-shot `cubrid statdump` reads zeros unless
+ * a `cubrid statdump -i` runs. Every cycle, for every active database, the
+ * start_statdump task makes sure one runs (the one CUBRID Manager starts and
+ * stops, shared with it), and the statdump task reads every item.
  */
-#define STATDUMP_WATCH_INTERVAL   5
-#define STATDUMP_BLOCK_MARKER     "*** SERVER EXECUTION STATISTICS ***"
-#define STATDUMP_RESTART_DELAY    30
+#define STATDUMP_KEEP_INTERVAL  "60"	/* output of the kept statdump is discarded */
 
-struct statdump_watcher
+struct statdump_state
 {
-  pid_t pid;
-  int fd;
-  string buf;			/* output not yet made into a block */
-  string block;			/* the latest complete block */
-  double block_time;		/* when block was completed */
-  double last_data;		/* when output was last read */
+  int pid;
   double started;
-  double last_spawn;
   long long restarts;
-  string target;
 
-  statdump_watcher () : pid (-1), fd (-1), block_time (0), last_data (0), started (0), last_spawn (0), restarts (0) {}
+  statdump_state () : pid (-1), started (0), restarts (0) {}
 };
-
-static map<string, statdump_watcher> g_watchers;
+static map<string, statdump_state> g_statdump;
 /* databases whose statdump has a deadlock counter (engine with one): see collect_lockevents */
 static set<string> g_engine_deadlock_dbs;
-
-static void
-watcher_stop (statdump_watcher &w)
-{
-  if (w.fd >= 0)
-    {
-      close (w.fd);
-      w.fd = -1;
-    }
-  if (w.pid > 0)
-    {
-      int status;
-      kill (w.pid, SIGTERM);
-      for (int i = 0; i < 20 && waitpid (w.pid, &status, WNOHANG) == 0; i++)
-	{
-	  usleep (50 * 1000);
-	}
-      if (waitpid (w.pid, &status, WNOHANG) == 0)
-	{
-	  kill (w.pid, SIGKILL);
-	  waitpid (w.pid, &status, 0);
-	}
-      w.pid = -1;
-    }
-  w.buf.clear ();
-}
-
-static bool
-watcher_start (statdump_watcher &w, const string &target)
-{
-  vector<string> args;
-
-  /*
-   * Run cub_admin itself rather than the cubrid wrapper, which forks
-   * cub_admin and would leave it behind when the wrapper is killed.
-   */
-  args.push_back (string (sco.szCubrid) + "/bin/cub_admin");
-  args.push_back ("statdump");
-  args.push_back ("-c");
-  args.push_back ("-i");
-  args.push_back (itos (STATDUMP_WATCH_INTERVAL));
-  args.push_back (target);
-
-  w.target = target;
-  w.last_spawn = now_seconds ();
-  w.pid = spawn_child (args, w.fd);
-  if (w.pid < 0)
-    {
-      LOG_WARN ("metrics: cannot start cubrid statdump for %s: %s", target.c_str (), strerror (errno));
-      return false;
-    }
-  w.started = w.last_data = w.last_spawn;
-  w.buf.clear ();
-  LOG_INFO ("metrics: statdump watcher of %s started (pid %d)", target.c_str (), (int) w.pid);
-  return true;
-}
-
-/* read what the watcher printed; returns false when it has exited */
-static bool
-watcher_drain (statdump_watcher &w)
-{
-  bool alive = true;
-  double quiet_until = 0;
-  char buf[16384];
-
-  if (w.fd < 0)
-    {
-      return false;
-    }
-
-  /*
-   * Read until the child has been silent for 300 ms (it prints a block and
-   * then sleeps), so that the last block read is complete. Give up after 3 s.
-   */
-  double deadline = now_seconds () + 3.0;
-  for (;;)
-    {
-      ssize_t n = read (w.fd, buf, sizeof (buf));
-      if (n > 0)
-	{
-	  w.buf.append (buf, n);
-	  w.last_data = now_seconds ();
-	  quiet_until = w.last_data + 0.3;
-	  if (w.buf.size () > METRICS_CMD_OUTPUT_MAX)
-	    {
-	      w.buf.erase (0, w.buf.size () - METRICS_CMD_OUTPUT_MAX / 2);
-	    }
-	  continue;
-	}
-      if (n == 0)
-	{
-	  alive = false;	/* EOF: the child has exited */
-	  break;
-	}
-      if (errno == EINTR)
-	{
-	  continue;
-	}
-      if (errno != EAGAIN && errno != EWOULDBLOCK)
-	{
-	  alive = false;
-	  break;
-	}
-      double now = now_seconds ();
-      if (now >= quiet_until || now >= deadline)
-	{
-	  break;
-	}
-      struct pollfd pfd;
-      pfd.fd = w.fd;
-      pfd.events = POLLIN;
-      pfd.revents = 0;
-      poll (&pfd, 1, (int) ((quiet_until - now) * 1000) + 1);
-    }
-
-  /* the text from the last marker on is the latest block */
-  size_t last = w.buf.rfind (STATDUMP_BLOCK_MARKER);
-  if (last != string::npos && quiet_until > 0)
-    {
-      w.block = w.buf.substr (last);
-      w.block_time = w.last_data;
-      w.buf.clear ();		/* the child was silent: nothing after this block yet */
-    }
-  return alive;
-}
 
 static bool
 collect_statdump (prom_writer &w, const vector<active_db> &actives)
 {
   bool ok = true;
-  double now = now_seconds ();
   set<string> wanted;
 
   g_engine_deadlock_dbs.clear ();
-
   for (size_t i = 0; i < actives.size (); i++)
     {
       wanted.insert (actives[i].name);
     }
-
-  /* stop the watchers of databases that are no longer active */
-  for (map<string, statdump_watcher>::iterator it = g_watchers.begin (); it != g_watchers.end ();)
+  for (map<string, statdump_state>::iterator it = g_statdump.begin (); it != g_statdump.end ();)
     {
       if (wanted.count (it->first) == 0)
 	{
-	  LOG_INFO ("metrics: statdump watcher of %s stopped (database not active)", it->first.c_str ());
-	  watcher_stop (it->second);
-	  g_watchers.erase (it++);
+	  g_statdump.erase (it++);
 	}
       else
 	{
@@ -1179,65 +836,62 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
   for (size_t i = 0; i < actives.size (); i++)
     {
       const active_db &db = actives[i];
-      statdump_watcher &sw = g_watchers[db.name];
+      statdump_state &sd = g_statdump[db.name];
       label_list lb = L ("db", db.name);
+      Json::Value kreq, kres, req, res;
+      string errmsg;
 
-      if (sw.pid > 0 && sw.target != db.target)
+      /* keep the statistics on: starts a statdump, or reports the one that runs */
+      kreq["dbname"] = db.name;
+      kreq["interval"] = STATDUMP_KEEP_INTERVAL;
+      metrics_call_task ("start_statdump", kreq, kres, errmsg);
+      int pid = (int) json_num (kres["pid"]);
+      if (pid > 0)
 	{
-	  watcher_stop (sw);	/* switched to/from HA */
-	}
-
-      if (sw.pid > 0)
-	{
-	  bool alive = watcher_drain (sw);
-	  bool stalled = now - sw.last_data > STATDUMP_WATCH_INTERVAL * 3 + sco.iMetricsCmdTimeout;
-	  if (!alive || stalled)
+	  if (sd.pid > 0 && pid != sd.pid)
 	    {
-	      LOG_WARN ("metrics: statdump watcher of %s %s; restarting", db.name.c_str (), alive ? "stalled" : "exited");
-	      watcher_stop (sw);
+	      sd.restarts++;
 	    }
+	  sd.pid = pid;
+	  sd.started = json_num (kres["started"]);
 	}
-      if (sw.pid <= 0 && now - sw.last_spawn >= STATDUMP_RESTART_DELAY)
+      else
 	{
-	  if (sw.last_spawn > 0)
-	    {
-	      sw.restarts++;
-	    }
-	  watcher_start (sw, db.target);
+	  LOG_WARN ("metrics: cannot keep the statistics of %s on: %s", db.name.c_str (),
+		    kres["note"].asString ().c_str ());
+	  sd.pid = -1;
 	}
+      w.add ("cubrid_db_statdump_watcher_up", "gauge", "Whether the cubrid statdump that keeps the statistics on runs.",
+	     lb, sd.pid > 0 ? 1 : 0);
+      w.add ("cubrid_db_statdump_watcher_restarts_total", "counter",
+	     "Times the cubrid statdump that keeps the statistics on was started again.", lb, (double) sd.restarts);
 
-      w.add ("cubrid_db_statdump_watcher_up", "gauge", "Whether the cubrid statdump watcher of the database runs.", lb,
-	     sw.pid > 0 ? 1 : 0);
-      w.add ("cubrid_db_statdump_watcher_restarts_total", "counter", "Restarts of the cubrid statdump watcher.", lb,
-	     (double) sw.restarts);
-
-      vector<pair<string, double> > items;
-      if (!sw.block.empty ())
+      req["dbname"] = db.name;
+      req["allitems"] = "y";
+      const Json::Value *items = NULL;
+      if (metrics_call_task ("statdump", req, res, errmsg) && res.isMember ("statitems")
+	  && res["statitems"].size () > 0)
 	{
-	  parse_statdump (sw.block, items);
+	  items = &res["statitems"][0u];
 	}
-      if (items.empty ())
+      if (items == NULL || !items->isObject ())
 	{
-	  /* no block yet: just started, or the watcher does not work */
-	  w.add ("cubrid_db_statdump_success", "gauge", "Whether a statdump block of the database is available.", lb, 0);
-	  if (sw.pid <= 0 || now - sw.started > STATDUMP_WATCH_INTERVAL * 3)
-	    {
-	      ok = false;
-	    }
+	  LOG_WARN ("metrics: statdump of %s failed: %s", db.name.c_str (), errmsg.c_str ());
+	  w.add ("cubrid_db_statdump_success", "gauge", "Whether the statdump of the database succeeded.", lb, 0);
+	  ok = false;
 	  continue;
 	}
-      w.add ("cubrid_db_statdump_success", "gauge", "Whether a statdump block of the database is available.", lb, 1);
-      w.add ("cubrid_db_statdump_age_seconds", "gauge", "Age of the statdump block exposed for the database.", lb,
-	     now > sw.block_time ? now - sw.block_time : 0);
-      w.add ("cubrid_db_statdump_watch_start_time_seconds", "gauge",
-	     "When the statistics watch of the database started (counters only count while watched).", lb, sw.started);
+      w.add ("cubrid_db_statdump_success", "gauge", "Whether the statdump of the database succeeded.", lb, 1);
+      if (sd.started > 0)
+	{
+	  w.add ("cubrid_db_statdump_watch_start_time_seconds", "gauge",
+		 "When the statistics watch of the database started (counters only count while watched).", lb, sd.started);
+	}
 
-      map<string, double> by_name (items.begin (), items.end ());
       set<string> done_metric_label;
       for (size_t k = 0; k < sizeof (statdump_map) / sizeof (statdump_map[0]); k++)
 	{
-	  map<string, double>::iterator it = by_name.find (statdump_map[k].stat);
-	  if (it == by_name.end ())
+	  if (!items->isMember (statdump_map[k].stat))
 	    {
 	      continue;
 	    }
@@ -1258,14 +912,15 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 	      g_engine_deadlock_dbs.insert (db.name);
 	    }
 	  w.add (statdump_map[k].metric, statdump_map[k].type, statdump_map[k].help, ml,
-		 it->second * statdump_map[k].scale);
+		 json_num ((*items)[statdump_map[k].stat]) * statdump_map[k].scale);
 	}
 
-      for (size_t k = 0; k < items.size (); k++)
+      Json::Value::Members names = items->getMemberNames ();
+      for (size_t k = 0; k < names.size (); k++)
 	{
 	  w.add ("cubrid_db_statdump", "untyped",
-		 "Every item of cubrid statdump -c, as printed (counters are cumulative while watched).",
-		 L ("db", db.name, "stat", items[k].first), items[k].second);
+		 "Every item of cubrid statdump, as printed (counters are cumulative while watched).",
+		 L ("db", db.name, "stat", names[k]), json_num ((*items)[names[k]]));
 	}
     }
   return ok;
@@ -1277,112 +932,6 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 /* ------------------------------------------------------------------------- */
 
 #if !defined (WINDOWS)
-/*
- * run_command () - run args[0] (no shell) and capture its stdout, killing it
- * after timeout_sec. Returns the exit status, or -1 when it could not be run
- * or timed out.
- */
-static int
-run_command (const vector<string> &args, int timeout_sec, string &out)
-{
-  int fd, status = 0;
-  bool timed_out = false;
-  double deadline = now_seconds () + timeout_sec;
-  pid_t pid = spawn_child (args, fd);
-
-  out.clear ();
-  if (pid < 0)
-    {
-      return -1;
-    }
-
-  for (;;)
-    {
-      char buf[8192];
-      ssize_t n = read (fd, buf, sizeof (buf));
-      if (n > 0)
-	{
-	  if (out.size () < METRICS_CMD_OUTPUT_MAX)
-	    {
-	      out.append (buf, n);
-	    }
-	  continue;
-	}
-      if (n == 0)
-	{
-	  break;
-	}
-      if (errno == EINTR)
-	{
-	  continue;
-	}
-      if (errno != EAGAIN && errno != EWOULDBLOCK)
-	{
-	  break;
-	}
-      double remain = deadline - now_seconds ();
-      if (remain <= 0)
-	{
-	  timed_out = true;
-	  break;
-	}
-      struct pollfd pfd;
-      pfd.fd = fd;
-      pfd.events = POLLIN;
-      pfd.revents = 0;
-      poll (&pfd, 1, (int) (remain * 1000) + 1);
-    }
-  close (fd);
-
-  if (timed_out)
-    {
-      kill (pid, SIGKILL);
-    }
-  while (waitpid (pid, &status, 0) < 0 && errno == EINTR)
-    {
-      ;
-    }
-  if (timed_out)
-    {
-      return -1;
-    }
-  return WIFEXITED (status) ? WEXITSTATUS (status) : -1;
-}
-
-static string
-trim (const string &s)
-{
-  size_t b = s.find_first_not_of (" \t\r\n");
-  size_t e = s.find_last_not_of (" \t\r\n");
-  return (b == string::npos) ? string () : s.substr (b, e - b + 1);
-}
-
-/* "<name> (<k1> <v1>, <k2> <v2>)" -> name, {k1: v1, k2: v2} */
-static bool
-parse_paren_line (const string &line, string &name, map<string, string> &kv)
-{
-  size_t lp = line.rfind ('(');
-  size_t rp = line.rfind (')');
-  if (lp == string::npos || rp == string::npos || rp < lp)
-    {
-      return false;
-    }
-  name = trim (line.substr (0, lp));
-  kv.clear ();
-  istringstream is (line.substr (lp + 1, rp - lp - 1));
-  string item;
-  while (getline (is, item, ','))
-    {
-      item = trim (item);
-      size_t sp = item.rfind (' ');
-      if (sp != string::npos)
-	{
-	  kv[trim (item.substr (0, sp))] = trim (item.substr (sp + 1));
-	}
-    }
-  return true;
-}
-
 struct ha_copylog
 {
   string db;
@@ -1390,248 +939,206 @@ struct ha_copylog
   string path;
 };
 
+/* the first element of a block of a task response ("open"/"close" pairs become arrays) */
+static const Json::Value &
+first_of (const Json::Value &v)
+{
+  static const Json::Value empty (Json::objectValue);
+  if (v.isArray () && v.size () > 0)
+    {
+      return v[0u];
+    }
+  return v.isObject () ? v : empty;
+}
+
 /*
- * collect_applyinfo () - replication progress of one copied log:
- * `cub_admin applyinfo -L <copylog dir> -r <peer> -a <db>`
+ * collect_applyinfo () - replication progress of one copied log, from the
+ * gethaapplyinfo task (cubrid applyinfo -L <copylog dir> -r <peer> -a <db>).
  */
 static bool
 collect_applyinfo (prom_writer &w, const ha_copylog &c)
 {
-  vector<string> args;
-  string out;
+  Json::Value req, res;
+  string errmsg;
   label_list lb = L ("db", c.db, "source", c.peer);
 
-  args.push_back (string (sco.szCubrid) + "/bin/cub_admin");
-  args.push_back ("applyinfo");
-  args.push_back ("-L");
-  args.push_back (c.path);
-  args.push_back ("-r");
-  args.push_back (c.peer);
-  args.push_back ("-a");
-  args.push_back (c.db);
-
-  int rc = run_command (args, sco.iMetricsCmdTimeout, out);
-  if (rc != 0 || out.find ("***") == string::npos)
+  req["copylogpath"] = c.path;
+  req["remotehostname"] = c.peer;
+  req["dbname"] = c.db;
+  if (!metrics_call_task ("gethaapplyinfo", req, res, errmsg))
     {
-      LOG_WARN ("metrics: applyinfo of %s from %s failed (rc=%d)", c.db.c_str (), c.peer.c_str (), rc);
+      LOG_WARN ("metrics: applyinfo of %s from %s failed: %s", c.db.c_str (), c.peer.c_str (), errmsg.c_str ());
       w.add ("cubrid_ha_applyinfo_success", "gauge", "Whether the last applyinfo of the copied log succeeded.", lb, 0);
       return false;
     }
   w.add ("cubrid_ha_applyinfo_success", "gauge", "Whether the last applyinfo of the copied log succeeded.", lb, 1);
 
-  istringstream is (out);
-  string line, section;
-  while (getline (is, line))
+  static const char *ops[] = { "insert", "update", "delete", "schema", "commit", "fail" };
+  const Json::Value &applied = res["applied"];
+  for (size_t k = 0; k < sizeof (ops) / sizeof (ops[0]); k++)
     {
-      if (line.find ("***") != string::npos)
+      if (applied.isObject () && applied.isMember (ops[k]))
 	{
-	  section = trim (line);
-	  continue;
-	}
-      size_t colon = line.find (':');
-      if (colon == string::npos)
-	{
-	  continue;
-	}
-      string key = trim (line.substr (0, colon));
-      string val = trim (line.substr (colon + 1));
-
-      if (section.find ("Applied Info") != string::npos)
-	{
-	  static const struct
-	  {
-	    const char *key;
-	    const char *op;
-	  } ops[] =
-	  {
-	    { "Insert count", "insert" }, { "Update count", "update" }, { "Delete count", "delete" },
-	    { "Schema count", "schema" }, { "Commit count", "commit" }, { "Fail count", "fail" },
-	  };
-	  for (size_t k = 0; k < sizeof (ops) / sizeof (ops[0]); k++)
-	    {
-	      if (key == ops[k].key)
-		{
-		  label_list ol = lb;
-		  ol.push_back (make_pair (string ("op"), string (ops[k].op)));
-		  w.add ("cubrid_ha_applied_total", "counter",
-			 "Log records applied by applylogdb, by kind (fail: records that failed to apply).", ol, atof (val.c_str ()));
-		}
-	    }
-	}
-      else if (section.find ("Copied Active Info") != string::npos || section.find ("Active Info") != string::npos)
-	{
-	  bool copied = section.find ("Copied") != string::npos;
-	  label_list ll = lb;
-	  ll.push_back (make_pair (string ("log"), string (copied ? "copied" : "active")));
-	  if (key == "EOF LSA")
-	    {
-	      w.add ("cubrid_ha_log_eof_pageid", "gauge",
-		     "Page id of the end of log: in the copied log (copied) and in the source server (active).", ll,
-		     atof (val.c_str ()));
-	    }
-	  else if (key == "HA server state")
-	    {
-	      label_list sl = ll;
-	      sl.push_back (make_pair (string ("state"), val));
-	      w.add ("cubrid_ha_log_server_state", "gauge", "HA state of the server, as recorded in the log header (1 for it).",
-		     sl, 1);
-	    }
-	  else if (key == "HA promotion time" && !copied)
-	    {
-	      size_t lp = val.rfind ('(');
-	      if (lp != string::npos)
-		{
-		  w.add ("cubrid_ha_promotion_time_seconds", "gauge",
-			 "When the source server last became active, in unix time.", lb, atof (val.c_str () + lp + 1));
-		}
-	    }
-	}
-      else if (section.find ("Delay in Copying") != string::npos || section.find ("Delay in Applying") != string::npos)
-	{
-	  bool copying = section.find ("Copying") != string::npos;
-	  if (key == "Delayed log page count")
-	    {
-	      w.add (copying ? "cubrid_ha_copy_delay_pages" : "cubrid_ha_apply_delay_pages", "gauge",
-		     copying ? "Log pages of the source server not yet copied." : "Copied log pages not yet applied.", lb,
-		     atof (val.c_str ()));
-	    }
-	  else if (key == "Estimated Delay")
-	    {
-	      /* "N second(s)", or "- second(s)" when there is no delay to estimate */
-	      double secs = isdigit ((unsigned char) val[0]) ? atof (val.c_str ()) : 0;
-	      w.add (copying ? "cubrid_ha_copy_delay_seconds" : "cubrid_ha_apply_delay_seconds", "gauge",
-		     copying ? "Estimated delay of copying the log (0 when none)." :
-		     "Estimated delay of applying the copied log (0 when none).", lb, secs);
-	    }
+	  label_list ol = lb;
+	  ol.push_back (make_pair (string ("op"), string (ops[k])));
+	  w.add ("cubrid_ha_applied_total", "counter",
+		 "Log records applied by applylogdb, by kind (fail: records that failed to apply).", ol,
+		 json_num (applied[ops[k]]));
 	}
     }
+
+  static const struct
+  {
+    const char *log;
+    const char *eof_key;
+    const char *info_key;
+  } logs[] =
+  {
+    { "copied", "copied_active_eof_lsa", "copied_active_info" },
+    { "active", "active_eof_lsa", "active_info" },
+  };
+  for (size_t k = 0; k < sizeof (logs) / sizeof (logs[0]); k++)
+    {
+      label_list ll = lb;
+      ll.push_back (make_pair (string ("log"), string (logs[k].log)));
+      const Json::Value &eof = res[logs[k].eof_key];
+      if (eof.isObject () && !eof["pageid"].asString ().empty ())
+	{
+	  w.add ("cubrid_ha_log_eof_pageid", "gauge",
+		 "Page id of the end of log: in the copied log (copied) and in the source server (active).", ll,
+		 json_num (eof["pageid"]));
+	}
+      const Json::Value &info = res[logs[k].info_key];
+      if (info.isObject () && info.isMember ("ha_server_state"))
+	{
+	  label_list sl = ll;
+	  sl.push_back (make_pair (string ("state"), info["ha_server_state"].asString ()));
+	  w.add ("cubrid_ha_log_server_state", "gauge", "HA state of the server, as recorded in the log header (1 for it).",
+		 sl, 1);
+	}
+      if (strcmp (logs[k].log, "active") == 0 && info.isObject () && info.isMember ("ha_promotion_time"))
+	{
+	  w.add ("cubrid_ha_promotion_time_seconds", "gauge", "When the source server last became active, in unix time.",
+		 lb, json_num (info["ha_promotion_time"]));
+	}
+    }
+
+  /* the estimated delays are "" when applyinfo prints "-" (nothing to estimate) */
+  w.add ("cubrid_ha_copy_delay_pages", "gauge", "Log pages of the source server not yet copied.", lb,
+	 json_num (res["copyinglog_count"]));
+  w.add ("cubrid_ha_copy_delay_seconds", "gauge", "Estimated delay of copying the log (0 when none).", lb,
+	 json_num (res["copyinglog_estimated_time"]));
+  w.add ("cubrid_ha_apply_delay_pages", "gauge", "Copied log pages not yet applied.", lb,
+	 json_num (res["applyinglog_count"]));
+  w.add ("cubrid_ha_apply_delay_seconds", "gauge", "Estimated delay of applying the copied log (0 when none).", lb,
+	 json_num (res["applyinglog_estimated_time"]));
   return true;
 }
 
+/*
+ * ha_process () - one process of the heartbeatlist task: its metrics, and the
+ * copied log of a copylogdb.
+ */
+static void
+ha_process (prom_writer &w, const string &type, const Json::Value &e, vector<ha_copylog> &copylogs)
+{
+  string db = e["dbname"].asString ();
+  string host = e["hostname"].asString ();
+  string path = e["logpath"].asString ();
+
+  /* the copied log directory is <db>_<peer host> */
+  size_t base = path.rfind ('/');
+  string dir = path.substr (base == string::npos ? 0 : base + 1);
+  string peer = (dir.compare (0, db.size () + 1, db + "_") == 0) ? dir.substr (db.size () + 1) : host;
+
+  if (type == "copylogdb")
+    {
+      ha_copylog c;
+      c.db = db;
+      c.peer = peer;
+      c.path = path;
+      copylogs.push_back (c);
+    }
+  label_list pl = L ("type", type, "db", db, "source", peer);
+  w.add ("cubrid_ha_process_pid", "gauge", "Pid of the HA process (server, copylogdb, applylogdb).", pl,
+	 json_num (e["pid"]));
+  pl.push_back (make_pair (string ("state"), e["state"].asString ()));
+  w.add ("cubrid_ha_process_state", "gauge", "State of the HA process as registered in cub_master (1 for it).", pl, 1);
+}
+
+/*
+ * collect_ha () - the heartbeatlist task (cubrid heartbeat list -v: nodes and
+ * HA processes), and gethaapplyinfo for every copied log.
+ */
 static bool
 collect_ha (prom_writer &w)
 {
-  string cub_commdb = string (sco.szCubrid) + "/bin/cub_commdb";
-  vector<string> args;
-  string out;
+  Json::Value req, res;
+  string errmsg;
   bool ok = true;
 
-  /* nodes: cub_commdb -N --verbose */
-  args.push_back (cub_commdb);
-  args.push_back ("-N");
-  args.push_back ("--verbose");
-  run_command (args, sco.iMetricsCmdTimeout, out);
-  if (out.find ("HA-Node Info") == string::npos)
+  req["dbmodeall"] = "y";
+  req["verbose"] = "y";
+  if (!metrics_call_task ("heartbeatlist", req, res, errmsg) || res["currentnode"].asString ().empty ())
     {
       w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", 0);
       return true;   /* HA not configured or heartbeat not running: not an error */
     }
   w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", 1);
 
-  istringstream is (out);
-  string line, node;
-  while (getline (is, line))
-    {
-      string t = trim (line);
-      string name;
-      map<string, string> kv;
+  string state = res["currentnodestate"].asString ();
+  w.add ("cubrid_ha_local_node", "gauge", "This host in the HA group, with its state (1 for it).",
+	 L ("node", res["currentnode"].asString (), "state", state), 1);
+  w.add ("cubrid_ha_is_master", "gauge", "Whether this host is the HA master node.", state == "master" ? 1 : 0);
 
-      if (t.compare (0, 12, "HA-Node Info") == 0 && parse_paren_line (t, name, kv))
-	{
-	  w.add ("cubrid_ha_local_node", "gauge", "This host in the HA group, with its state (1 for it).",
-		 L ("node", kv["current"], "state", kv["state"]), 1);
-	  w.add ("cubrid_ha_is_master", "gauge", "Whether this host is the HA master node.", kv["state"] == "master" ? 1 : 0);
-	}
-      else if (t.compare (0, 5, "Node ") == 0 && parse_paren_line (t.substr (5), name, kv))
-	{
-	  node = name;
-	  w.add ("cubrid_ha_node_state", "gauge", "State of each HA node as seen from this host (1 for it).",
-		 L ("node", node, "state", kv["state"]), 1);
-	  w.add ("cubrid_ha_node_priority", "gauge", "Priority of the HA node (1 is the highest).", L ("node", node),
-		 atof (kv["priority"].c_str ()));
-	}
-      else if (t.compare (0, 8, "- score ") == 0 && !node.empty ())
+  const Json::Value &nodes = first_of (res["hanodelist"])["node"];
+  for (unsigned int i = 0; i < nodes.size (); i++)
+    {
+      const Json::Value &n = nodes[i];
+      string node = n["hostname"].asString ();
+      w.add ("cubrid_ha_node_state", "gauge", "State of each HA node as seen from this host (1 for it).",
+	     L ("node", node, "state", n["state"].asString ()), 1);
+      w.add ("cubrid_ha_node_priority", "gauge", "Priority of the HA node (1 is the highest).", L ("node", node),
+	     json_num (n["priority"]));
+      if (n.isMember ("score"))
 	{
 	  w.add ("cubrid_ha_node_score", "gauge", "Heartbeat score of the HA node (lowest is the master candidate).",
-		 L ("node", node), atof (t.c_str () + 8));
-	}
-      else if (t.compare (0, 18, "- missed heartbeat") == 0 && !node.empty ())
-	{
+		 L ("node", node), json_num (n["score"]));
 	  w.add ("cubrid_ha_node_missed_heartbeats", "gauge", "Consecutive heartbeats missed from the HA node.",
-		 L ("node", node), atof (t.c_str () + 18));
+		 L ("node", node), json_num (n["missed_heartbeat"]));
 	}
     }
 
-  /* processes: cub_commdb -L */
-  args.clear ();
-  args.push_back (cub_commdb);
-  args.push_back ("-L");
-  run_command (args, sco.iMetricsCmdTimeout, out);
-
   vector<ha_copylog> copylogs;
-  istringstream ps (out);
-  while (getline (ps, line))
+  const Json::Value &servers = first_of (res["hadbinfolist"])["server"];
+  for (unsigned int i = 0; i < servers.size (); i++)
     {
-      string t = trim (line);
-      string name, type, db, peer, path;
-      map<string, string> kv;
-
-      if (t.compare (0, 15, "HA-Process Info") == 0 || !parse_paren_line (t, name, kv) || kv.count ("pid") == 0)
+      const Json::Value &sv = servers[i];
+      const Json::Value &proc = first_of (sv["dbprocinfo"]);
+      if (proc.isMember ("pid"))
 	{
-	  continue;
-	}
-      size_t sp = name.find (' ');
-      if (sp == string::npos)
-	{
-	  continue;
-	}
-      type = name.substr (0, sp);
-      string target = name.substr (sp + 1);
-
-      if (type == "Server")
-	{
-	  db = target;
-	  string st = kv["state"];
+	  string db = proc["dbname"].asString ();
+	  string st = proc["state"].asString ();
 	  size_t us = st.rfind ("_and_");
 	  w.add ("cubrid_ha_server_state", "gauge", "HA state of the local database server (1 for it).",
 		 L ("db", db, "state", us != string::npos ? st.substr (us + 5) : st), 1);
+	  label_list pl = L ("type", "server", "db", db, "source", "");
+	  w.add ("cubrid_ha_process_pid", "gauge", "Pid of the HA process (server, copylogdb, applylogdb).", pl,
+		 json_num (proc["pid"]));
+	  pl.push_back (make_pair (string ("state"), st));
+	  w.add ("cubrid_ha_process_state", "gauge", "State of the HA process as registered in cub_master (1 for it).", pl,
+		 1);
 	}
-      else
+      const Json::Value &ap = first_of (sv["applylogdb"])["element"];
+      for (unsigned int k = 0; k < ap.size (); k++)
 	{
-	  /* "<db>@<host>:<copylog dir>" */
-	  size_t at = target.find ('@');
-	  size_t colon = target.find (':', at == string::npos ? 0 : at);
-	  if (at == string::npos || colon == string::npos)
-	    {
-	      continue;
-	    }
-	  db = target.substr (0, at);
-	  path = target.substr (colon + 1);
-	  /* the copied log directory is <db>_<peer host> */
-	  size_t base = path.rfind ('/');
-	  string dir = path.substr (base == string::npos ? 0 : base + 1);
-	  peer = (dir.compare (0, db.size () + 1, db + "_") == 0) ? dir.substr (db.size () + 1) : target.substr (at + 1,
-		 colon - at - 1);
-	  if (type == "Copylogdb")
-	    {
-	      ha_copylog c;
-	      c.db = db;
-	      c.peer = peer;
-	      c.path = path;
-	      copylogs.push_back (c);
-	    }
+	  ha_process (w, "applylogdb", ap[k], copylogs);
 	}
-
-      string ptype = type;
-      for (size_t k = 0; k < ptype.size (); k++)
+      const Json::Value &cp = first_of (sv["copylogdb"])["element"];
+      for (unsigned int k = 0; k < cp.size (); k++)
 	{
-	  ptype[k] = (char) tolower ((unsigned char) ptype[k]);
+	  ha_process (w, "copylogdb", cp[k], copylogs);
 	}
-      label_list pl = L ("type", ptype, "db", db, "source", peer);
-      w.add ("cubrid_ha_process_pid", "gauge", "Pid of the HA process (server, copylogdb, applylogdb).", pl,
-	     atof (kv["pid"].c_str ()));
-      pl.push_back (make_pair (string ("state"), kv["state"]));
-      w.add ("cubrid_ha_process_state", "gauge", "State of the HA process as registered in cub_master (1 for it).", pl, 1);
     }
 
   for (size_t i = 0; i < copylogs.size (); i++)
@@ -1662,7 +1169,7 @@ collect_space (prom_writer &w, const vector<active_db> &actives)
 
       req["dbname"] = db.name;
       req["_DBNAME"] = db.name;
-      if (!call_task (req, res, tsDbspaceInfo, errmsg))
+      if (!metrics_call_task ("dbspaceinfo", req, res, errmsg))
 	{
 	  LOG_WARN ("metrics: spacedb %s failed: %s", db.name.c_str (), errmsg.c_str ());
 	  ok = false;
@@ -1747,9 +1254,9 @@ collect_space (prom_writer &w, const vector<active_db> &actives)
 /* ------------------------------------------------------------------------- */
 
 static string
-cas_status_label (const char *s)
+cas_status_label (const string &s)
 {
-  string r = (s == NULL) ? "UNKNOWN" : s;
+  string r = s.empty () ? "UNKNOWN" : s;
   for (size_t i = 0; i < r.size (); i++)
     {
       if (r[i] == ' ')
@@ -1760,35 +1267,156 @@ cas_status_label (const char *s)
   return r;
 }
 
+#if !defined (WINDOWS)
+/*
+ * CPU usage of a process in percent of one CPU since the previous cycle,
+ * from /proc/<pid>/stat (the broker shared memory has no CPU usage). False on
+ * the first sample of a pid. Also the number of threads.
+ */
+struct proc_cpu_sample
+{
+  double ticks;
+  double when;
+  bool seen;
+};
+static map<int, proc_cpu_sample> g_proc_cpu;
+
+static bool
+proc_cpu_percent (int pid, double &percent, double &threads)
+{
+  string content;
+  double tck = (double) sysconf (_SC_CLK_TCK);
+
+  if (pid <= 0 || !read_file ("/proc/" + itos (pid) + "/stat", content))
+    {
+      return false;
+    }
+  size_t rp = content.rfind (')');
+  if (rp == string::npos)
+    {
+      return false;
+    }
+  istringstream ls (content.substr (rp + 2));
+  vector<string> f;
+  string tok;
+  while (ls >> tok)
+    {
+      f.push_back (tok);
+    }
+  if (f.size () < 18)
+    {
+      return false;
+    }
+  threads = atof (f[17].c_str ());
+
+  double ticks = atof (f[11].c_str ()) + atof (f[12].c_str ());
+  double now = now_seconds ();
+  proc_cpu_sample &prev = g_proc_cpu[pid];
+  bool have = prev.when > 0 && now > prev.when && ticks >= prev.ticks;
+  if (have)
+    {
+      percent = (ticks - prev.ticks) / (tck > 0 ? tck : 100) / (now - prev.when) * 100.0;
+    }
+  prev.ticks = ticks;
+  prev.when = now;
+  prev.seen = true;
+  return have;
+}
+
+/* forget the processes not sampled in this cycle */
+static void
+proc_cpu_prune (void)
+{
+  for (map<int, proc_cpu_sample>::iterator it = g_proc_cpu.begin (); it != g_proc_cpu.end ();)
+    {
+      if (!it->second.seen)
+	{
+	  g_proc_cpu.erase (it++);
+	}
+      else
+	{
+	  it->second.seen = false;
+	  ++it;
+	}
+    }
+}
+#endif
+
+/*
+ * collect_brokers () - the getbrokersinfo task (brokers) and the
+ * getbrokerstatus task (their CAS and job queues), as CUBRID Manager shows them.
+ */
 static bool
 collect_brokers (prom_writer &w)
 {
-  T_CM_BROKER_INFO_ALL all;
-  T_CM_ERROR err;
+  Json::Value req, res, sreq, sres;
+  string errmsg;
 
-  memset (&all, 0, sizeof (all));
-  memset (&err, 0, sizeof (err));
-
-  if (cm_get_broker_info (&all, &err) < 0)
+  if (!metrics_call_task ("getbrokersinfo", req, res, errmsg))
+    {
+      LOG_WARN ("metrics: getbrokersinfo failed: %s", errmsg.c_str ());
+      return false;
+    }
+  if (res["brokerstatus"].asString () != "ON")
     {
       /* the broker service is not running */
       w.add ("cubrid_broker_service_up", "gauge", "Whether the CUBRID broker service is running.", 0);
       return true;
     }
   w.add ("cubrid_broker_service_up", "gauge", "Whether the CUBRID broker service is running.", 1);
-  w.add ("cubrid_brokers", "gauge", "Number of configured brokers.", all.num_info);
+
+  Json::Value brokers (Json::arrayValue);
+  if (res.isMember ("brokersinfo") && res["brokersinfo"].size () > 0 && res["brokersinfo"][0u].isMember ("broker"))
+    {
+      brokers = res["brokersinfo"][0u]["broker"];
+    }
+  w.add ("cubrid_brokers", "gauge", "Number of configured brokers.", (double) brokers.size ());
+
+  /* CAS and job queue of every running broker, in one getbrokerstatus call */
+  string on_list;
+  for (unsigned int i = 0; i < brokers.size (); i++)
+    {
+      string name = brokers[i]["name"].asString ();
+      if (brokers[i]["state"].asString () != "OFF" && is_safe_name (name))
+	{
+	  on_list += (on_list.empty () ? "" : ",") + name;
+	}
+    }
+  map<string, Json::Value> status_of;
+  if (!on_list.empty ())
+    {
+      sreq["bname"] = on_list;
+      if (metrics_call_task ("getbrokerstatus", sreq, sres, errmsg))
+	{
+	  if (sres.isMember ("broker"))
+	    {
+	      for (unsigned int i = 0; i < sres["broker"].size (); i++)
+		{
+		  status_of[sres["broker"][i]["bname"].asString ()] = sres["broker"][i];
+		}
+	    }
+	  else
+	    {
+	      status_of[sres["bname"].asString ()] = sres;	/* one broker: not wrapped */
+	    }
+	}
+      else
+	{
+	  LOG_WARN ("metrics: getbrokerstatus failed: %s", errmsg.c_str ());
+	}
+    }
 
   time_t now = time (NULL);
-  for (int i = 0; i < all.num_info; i++)
+  for (unsigned int i = 0; i < brokers.size (); i++)
     {
-      T_CM_BROKER_INFO *b = &all.br_info[i];
-      string name = b->name ? b->name : "";
-      string status = b->status ? b->status : "";
+      const Json::Value &b = brokers[i];
+      string name = b["name"].asString ();
+      string status = b["state"].asString ();
       bool on = status != "OFF";
       label_list lb = L ("broker", name);
 
-      label_list info = L ("broker", name, "type", b->as_type ? b->as_type : "", "status", status);
-      info.push_back (make_pair (string ("access_mode"), string (b->access_mode && on ? b->access_mode : "")));
+      label_list info = L ("broker", name, "type", b["type"].asString (), "status", status);
+      info.push_back (make_pair (string ("access_mode"), on ? b["access_mode"].asString () : string ()));
       w.add ("cubrid_broker_info", "gauge", "Broker information (always 1).", info, 1);
       w.add ("cubrid_broker_up", "gauge", "Whether the broker is running (1) or not (0).", lb, on ? 1 : 0);
       if (!on)
@@ -1796,77 +1424,91 @@ collect_brokers (prom_writer &w)
 	  continue;
 	}
 
-      w.add ("cubrid_broker_port", "gauge", "Listening port of the broker.", lb, b->port);
-      w.add ("cubrid_broker_cas", "gauge", "Number of CAS processes of the broker.", lb, b->num_as);
-      w.add ("cubrid_broker_cas_min", "gauge", "MIN_NUM_APPL_SERVER of the broker.", lb, b->min_as);
-      w.add ("cubrid_broker_cas_max", "gauge", "MAX_NUM_APPL_SERVER of the broker.", lb, b->max_as);
-      w.add ("cubrid_broker_job_queue", "gauge", "Requests waiting in the job queue of the broker.", lb, b->num_job_q);
-      w.add ("cubrid_broker_threads", "gauge", "Threads of the broker process.", lb, b->num_thr);
-      w.add ("cubrid_broker_cpu_percent", "gauge", "CPU usage of the broker process, in percent.", lb, b->pcpu);
+      w.add ("cubrid_broker_port", "gauge", "Listening port of the broker.", lb, json_num (b["port"]));
+      w.add ("cubrid_broker_cas", "gauge", "Number of CAS processes of the broker.", lb, json_num (b["as"]));
+      w.add ("cubrid_broker_cas_min", "gauge", "MIN_NUM_APPL_SERVER of the broker.", lb, json_num (b["min_as"]));
+      w.add ("cubrid_broker_cas_max", "gauge", "MAX_NUM_APPL_SERVER of the broker.", lb, json_num (b["max_as"]));
+      w.add ("cubrid_broker_job_queue", "gauge", "Requests waiting in the job queue of the broker.", lb,
+	     json_num (b["jq"]));
+#if !defined (WINDOWS)
+      double pcpu = 0, threads = 0;
+      bool have_cpu = proc_cpu_percent ((int) json_num (b["pid"]), pcpu, threads);
+      if (threads > 0)
+	{
+	  w.add ("cubrid_broker_threads", "gauge", "Threads of the broker process.", lb, threads);
+	}
+      if (have_cpu)
+	{
+	  w.add ("cubrid_broker_cpu_percent", "gauge",
+		 "CPU usage of the broker process since the previous collection, in percent of one CPU.", lb, pcpu);
+	}
+#endif
       w.add ("cubrid_broker_requests_total", "counter", "Requests handled by the CAS of the broker.", lb,
-	     (double) b->num_req);
+	     json_num (b["req"]));
       w.add ("cubrid_broker_transactions_total", "counter", "Transactions processed by the CAS of the broker.", lb,
-	     (double) b->num_tran);
+	     json_num (b["tran"]));
       w.add ("cubrid_broker_queries_total", "counter", "Queries processed by the CAS of the broker.", lb,
-	     (double) b->num_query);
+	     json_num (b["query"]));
       w.add ("cubrid_broker_long_transactions_total", "counter", "Transactions longer than LONG_TRANSACTION_TIME.", lb,
-	     (double) b->num_long_tran);
+	     json_num (b["long_tran"]));
       w.add ("cubrid_broker_long_queries_total", "counter", "Queries longer than LONG_QUERY_TIME.", lb,
-	     (double) b->num_long_query);
-      w.add ("cubrid_broker_error_queries_total", "counter", "Queries that failed.", lb, (double) b->num_error_query);
+	     json_num (b["long_query"]));
+      w.add ("cubrid_broker_error_queries_total", "counter", "Queries that failed.", lb, json_num (b["error_query"]));
       w.add ("cubrid_broker_long_query_threshold_seconds", "gauge", "LONG_QUERY_TIME of the broker.", lb,
-	     b->long_query_time / 1000.0);
+	     json_num (b["long_query_time"]));
       w.add ("cubrid_broker_long_transaction_threshold_seconds", "gauge", "LONG_TRANSACTION_TIME of the broker.", lb,
-	     b->long_transaction_time / 1000.0);
+	     json_num (b["long_tran_time"]));
 
       /* CAS of the broker */
-      T_CM_CAS_INFO_ALL cas;
-      T_CM_JOB_INFO_ALL job;
-      memset (&cas, 0, sizeof (cas));
-      memset (&job, 0, sizeof (job));
-      memset (&err, 0, sizeof (err));
-      if (b->name == NULL || cm_get_cas_info (b->name, &cas, &job, &err) < 0)
+      map<string, Json::Value>::iterator st = status_of.find (name);
+      if (st == status_of.end ())
 	{
 	  continue;
 	}
+      const Json::Value &cas = st->second["asinfo"];
+      const Json::Value &job = st->second["jobinfo"];
 
       map<string, int> by_status;
       by_status["IDLE"] = 0;
       by_status["BUSY"] = 0;
       by_status["CLIENT_WAIT"] = 0;
       by_status["CLOSE_WAIT"] = 0;
-      long long interrupts = 0;
-      for (int k = 0; k < cas.num_info; k++)
+      double interrupts = 0;
+      for (unsigned int k = 0; k < cas.size (); k++)
 	{
-	  T_CM_CAS_INFO *c = &cas.as_info[k];
-	  if (c->service_flag != NULL && strcmp (c->service_flag, "ON") != 0)
-	    {
-	      continue;
-	    }
-	  string st = cas_status_label (c->status);
-	  label_list cl = L ("broker", name, "cas", itos (c->id));
+	  const Json::Value &c = cas[k];
+	  string st_label = cas_status_label (c["as_status"].asString ());
+	  string id = c["as_id"].asString ();
+	  label_list cl = L ("broker", name, "cas", id);
 
-	  by_status[st]++;
-	  interrupts += c->num_interrupts;
+	  by_status[st_label]++;
+	  interrupts += json_num (c["as_num_interrupts"]);
 	  w.add ("cubrid_cas_status", "gauge", "Status of the CAS (1 for its current status).",
-		 L ("broker", name, "cas", itos (c->id), "status", st), 1);
+		 L ("broker", name, "cas", id, "status", st_label), 1);
 	  w.add ("cubrid_cas_requests_total", "counter", "Requests received by the CAS.", cl,
-		 (double) c->num_requests_received);
+		 json_num (c["as_num_requests_received"]));
 	  w.add ("cubrid_cas_transactions_total", "counter", "Transactions processed by the CAS.", cl,
-		 (double) c->num_transactions_processed);
-	  w.add ("cubrid_cas_queries_total", "counter", "Queries processed by the CAS.", cl,
-		 (double) c->num_queries_processed);
+		 json_num (c["as_num_tran"]));
+	  w.add ("cubrid_cas_queries_total", "counter", "Queries processed by the CAS.", cl, json_num (c["as_num_query"]));
 	  w.add ("cubrid_cas_error_queries_total", "counter", "Queries of the CAS that failed.", cl,
-		 (double) c->num_error_queries);
-	  w.add ("cubrid_cas_long_queries_total", "counter", "Long queries of the CAS.", cl, (double) c->num_long_queries);
+		 json_num (c["as_error_query"]));
+	  w.add ("cubrid_cas_long_queries_total", "counter", "Long queries of the CAS.", cl, json_num (c["as_long_query"]));
 	  w.add ("cubrid_cas_long_transactions_total", "counter", "Long transactions of the CAS.", cl,
-		 (double) c->num_long_transactions);
-	  w.add ("cubrid_cas_cpu_percent", "gauge", "CPU usage of the CAS process, in percent.", cl, c->pcpu);
-	  w.add ("cubrid_cas_memory_bytes", "gauge", "Process size of the CAS.", cl, c->psize * 1024.0);
-	  if (c->last_access_time > 0)
+		 json_num (c["as_long_tran"]));
+#if !defined (WINDOWS)
+	  double cpcpu = 0, cthreads = 0;
+	  if (proc_cpu_percent ((int) json_num (c["as_pid"]), cpcpu, cthreads))
+	    {
+	      w.add ("cubrid_cas_cpu_percent", "gauge",
+		     "CPU usage of the CAS process since the previous collection, in percent of one CPU.", cl, cpcpu);
+	    }
+#endif
+	  w.add ("cubrid_cas_memory_bytes", "gauge", "Process size of the CAS.", cl, json_num (c["as_psize"]) * 1024.0);
+	  double lat = json_num (c["as_last_access_epoch"]);
+	  if (lat > 0)
 	    {
 	      w.add ("cubrid_cas_last_access_age_seconds", "gauge", "Seconds since the CAS was last accessed.", cl,
-		     (double) (now - c->last_access_time));
+		     (double) now - lat);
 	    }
 	}
       for (map<string, int>::iterator it = by_status.begin (); it != by_status.end (); ++it)
@@ -1874,24 +1516,24 @@ collect_brokers (prom_writer &w)
 	  w.add ("cubrid_broker_cas_by_status", "gauge", "Number of CAS of the broker, by status.",
 		 L ("broker", name, "status", it->first), it->second);
 	}
-      w.add ("cubrid_broker_interrupts_total", "counter", "Interrupts of the CAS of the broker.", lb, (double) interrupts);
+      w.add ("cubrid_broker_interrupts_total", "counter", "Interrupts of the CAS of the broker.", lb, interrupts);
 
-      time_t oldest = 0;
-      for (int k = 0; k < job.num_info; k++)
+      double oldest = 0;
+      for (unsigned int k = 0; k < job.size (); k++)
 	{
-	  if (oldest == 0 || (job.job_info[k].recv_time > 0 && job.job_info[k].recv_time < oldest))
+	  double t = json_num (job[k]["job_recv_epoch"]);
+	  if (t > 0 && (oldest == 0 || t < oldest))
 	    {
-	      oldest = job.job_info[k].recv_time;
+	      oldest = t;
 	    }
 	}
       w.add ("cubrid_broker_job_queue_oldest_wait_seconds", "gauge",
 	     "Seconds the oldest request in the job queue has been waiting (0 when empty).", lb,
-	     oldest > 0 ? (double) (now - oldest) : 0);
-
-      cm_cas_info_free (&cas, &job);
+	     oldest > 0 ? (double) now - oldest : 0);
     }
-
-  cm_broker_info_free (&all);
+#if !defined (WINDOWS)
+  proc_cpu_prune ();
+#endif
   return true;
 }
 
@@ -2621,10 +2263,6 @@ check_basic_auth (struct evhttp_request *req)
   const char *p;
   unsigned char decoded[512];
   int len, pad = 0;
-  T_DBMT_USER dbmt_user;
-  char errbuf[DBMT_ERROR_MSG_SIZE];
-  bool ok = false;
-
   if (h == NULL || strncasecmp (h, "Basic ", 6) != 0)
     {
       return false;
@@ -2663,28 +2301,8 @@ check_basic_auth (struct evhttp_request *req)
     }
   string user = cred.substr (0, colon);
   string pass = cred.substr (colon + 1);
-  if (user.empty () || pass.size () > PASSWD_LENGTH)
-    {
-      return false;
-    }
 
-  if (dbmt_user_read (&dbmt_user, errbuf) != ERR_NO_ERROR)
-    {
-      return false;
-    }
-  for (int i = 0; i < dbmt_user.num_dbmt_user; i++)
-    {
-      if (strcmp (dbmt_user.user_info[i].user_name, user.c_str ()) == 0)
-	{
-	  char decrypted[PASSWD_LENGTH + 1];
-	  uDecrypt (PASSWD_LENGTH, dbmt_user.user_info[i].user_passwd, decrypted);
-	  ok = uStringEqual (pass.c_str (), decrypted) != 0;
-	  memset (decrypted, 0, sizeof (decrypted));
-	  break;
-	}
-    }
-  dbmt_user_free (&dbmt_user);
-  return ok;
+  return metrics_check_user (user, pass);
 }
 
 void
@@ -2724,7 +2342,7 @@ cub_metrics_request_handler (struct evhttp_request *req, void *arg)
 
   now = now_seconds ();
   prom_writer w;
-  label_list info = L ("version", makestring (BUILD_NUMBER));
+  label_list info = L ("version", METRICS_STR (BUILD_NUMBER));
   char engine[128];
   snprintf (engine, sizeof (engine), "%d.%d", cubrid_version_major, cubrid_version_minor);
   info.push_back (make_pair (string ("engine_version"), string (engine)));

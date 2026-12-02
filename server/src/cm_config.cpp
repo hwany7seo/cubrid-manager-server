@@ -276,7 +276,6 @@ uReadSystemConfig (void)
   sco.iMetricsInterval = DEFAULT_METRICS_INTERVAL;
   sco.iMetricsSpaceInterval = DEFAULT_METRICS_SPACE_INTERVAL;
   sco.iMetricsAuth = TRUE;
-  sco.iMetricsCmdTimeout = DEFAULT_METRICS_CMD_TIMEOUT;
   sco.iMetricsLockEvents = TRUE;
   sco.iMetricsLockEventLabels = DEFAULT_METRICS_LOCK_LABELS;
   sco.iHttpTimeout = 30;
@@ -454,11 +453,6 @@ uReadSystemConfig (void)
 	{
 	  sco.iMetricsSpaceInterval = metrics_conf_int (ent_name, ent_val, MIN_METRICS_INTERVAL, MAX_METRICS_INTERVAL * 24,
 				      DEFAULT_METRICS_SPACE_INTERVAL);
-	}
-      else if (strcasecmp (ent_name, "cms_metrics_cmd_timeout") == 0)
-	{
-	  sco.iMetricsCmdTimeout = metrics_conf_int (ent_name, ent_val, MIN_METRICS_CMD_TIMEOUT, MAX_METRICS_CMD_TIMEOUT,
-				   DEFAULT_METRICS_CMD_TIMEOUT);
 	}
       else if (strcasecmp (ent_name, "cms_metrics_lock_events") == 0)
 	{

@@ -47,6 +47,10 @@
 #include "cm_server_util.h"
 #include "cm_stat.h"
 
+#include <set>
+#include <string>
+#include <vector>
+
 #define NELEMS(x) ((sizeof (x))/(sizeof ((x)[0])))
 
 #define CMS_FREE_MEM(PTR) \
@@ -826,6 +830,137 @@ get_statdump_member_ptr (T_CM_DB_EXEC_STAT *stat, const char *prop_name)
  * extract_db_exec_stat () - EXTRACT_FUNC for cms_get_db_exec_stat (): parses
  * `cubrid statdump` output via the statdump_offset [] table above.
  */
+typedef struct
+{
+  T_CM_DB_EXEC_STAT stat;
+  std::vector<std::pair<std::string, std::string> > items;
+} T_CMS_DB_EXEC_STAT_ITEMS;
+
+/*
+ * statdump_item () - the name and the value of a "Name = value" line of
+ * `cubrid statdump`, or false for any other line (headers, the per-module
+ * tables whose names have commas, values that are not a number).
+ */
+static bool
+statdump_item (const char *line, std::string &name, std::string &value)
+{
+  const char *eq = strchr (line, '=');
+  const char *b = line, *e, *v, *endp;
+
+  if (eq == NULL)
+    {
+      return false;
+    }
+  while (b < eq && (*b == ' ' || *b == '\t'))
+    {
+      b++;
+    }
+  e = eq;
+  while (e > b && (e[-1] == ' ' || e[-1] == '\t'))
+    {
+      e--;
+    }
+  if (e == b || !isalpha ((unsigned char) *b))
+    {
+      return false;
+    }
+  for (const char *c = b; c < e; c++)
+    {
+      if (! (isalnum ((unsigned char) *c) || *c == '_' || *c == '-'))
+	{
+	  return false;
+	}
+    }
+  v = eq + 1;
+  while (*v == ' ' || *v == '\t')
+    {
+      v++;
+    }
+  strtod (v, (char **) &endp);
+  if (endp == v)
+    {
+      return false;
+    }
+  const char *rest = endp;
+  while (*rest == ' ' || *rest == '\t' || *rest == '\r' || *rest == '\n')
+    {
+      rest++;
+    }
+  if (*rest != '\0')
+    {
+      return false;
+    }
+  name.assign (b, e - b);
+  value.assign (v, endp - v);
+  return true;
+}
+
+/*
+ * extract_db_exec_stat_items () - EXTRACT_FUNC for
+ * cms_get_db_exec_stat_items (): the struct, and every item as printed.
+ */
+static void *
+extract_db_exec_stat_items (FILE *fp, const char *dbname, T_CM_ERROR *err_buf)
+{
+  char linebuf[LINE_MAX];
+  T_CMS_DB_EXEC_STAT_ITEMS *res;
+  std::set<std::string> seen;
+
+  try
+    {
+      res = new T_CMS_DB_EXEC_STAT_ITEMS ();
+      memset (&res->stat, 0, sizeof (res->stat));
+      while (fgets (linebuf, sizeof (linebuf), fp))
+	{
+	  std::string name, value;
+	  if (!statdump_item (linebuf, name, value) || !seen.insert (name).second)
+	    {
+	      continue;
+	    }
+	  res->items.push_back (std::make_pair (name, value));
+	  uint64_t *member_ptr = get_statdump_member_ptr (&res->stat, name.c_str ());
+	  if (member_ptr != NULL)
+	    {
+	      *member_ptr = strtoull (value.c_str (), NULL, 10);
+	    }
+	}
+    }
+  catch (std::exception &)
+    {
+      cms_set_error_oom (err_buf);
+      return NULL;
+    }
+  return res;
+}
+
+int
+cms_get_db_exec_stat_items (const char *db_name, T_CM_DB_EXEC_STAT *exec_stat,
+			    std::vector<std::pair<std::string, std::string> > &items, T_CM_ERROR *err_buf)
+{
+  T_CMS_DB_EXEC_STAT_ITEMS *p;
+  char cmd_name[PATH_MAX];
+  const char *argv[] = { cmd_name, "statdump", db_name, NULL };
+
+  cms_err_buf_reset (err_buf);
+  items.clear ();
+  if (db_name == NULL)
+    {
+      cms_set_error_null_pointer (err_buf);
+      return -1;
+    }
+
+  cubrid_cmd_name (cmd_name);
+  p = (T_CMS_DB_EXEC_STAT_ITEMS *) cms_get_command_result (argv, extract_db_exec_stat_items, db_name, err_buf);
+  if (p == NULL)
+    {
+      return -1;
+    }
+  *exec_stat = p->stat;
+  items.swap (p->items);
+  delete p;
+  return 0;
+}
+
 static void *
 extract_db_exec_stat (FILE *fp, const char *dbname, T_CM_ERROR *err_buf)
 {

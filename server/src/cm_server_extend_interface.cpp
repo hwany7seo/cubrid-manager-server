@@ -1910,6 +1910,85 @@ int ext_set_autoexec_query (Json::Value &request, Json::Value &response)
 
 }
 
+static string
+_trim_ws (const string &s)
+{
+  size_t b = s.find_first_not_of (" \t\r\n");
+  size_t e = s.find_last_not_of (" \t\r\n");
+  return (b == string::npos) ? string () : s.substr (b, e - b + 1);
+}
+
+/*
+ * _read_apply_info_details () - the rest of `cubrid applyinfo -a`, by section:
+ * applied[insert|update|delete|schema|commit|fail] (counts, as printed), and
+ * copied_active_info / active_info {ha_server_state, ha_promotion_time (unix
+ * seconds)}.
+ */
+static void
+_read_apply_info_details (const string &stdout_file, Json::Value &response)
+{
+  static const struct
+  {
+    const char *key;
+    const char *name;
+  } applied_keys[] =
+  {
+    { "Insert count", "insert" }, { "Update count", "update" }, { "Delete count", "delete" },
+    { "Schema count", "schema" }, { "Commit count", "commit" }, { "Fail count", "fail" },
+  };
+  ifstream in_file (stdout_file.c_str (), ios::in);
+  string line, section;
+  Json::Value applied (Json::objectValue), copied (Json::objectValue), active (Json::objectValue);
+
+  while (getline (in_file, line))
+    {
+      if (line.find ("***") != string::npos)
+	{
+	  section = line;
+	  continue;
+	}
+      size_t colon = line.find (':');
+      if (colon == string::npos)
+	{
+	  continue;
+	}
+      string key = _trim_ws (line.substr (0, colon));
+      string val = _trim_ws (line.substr (colon + 1));
+
+      if (section.find ("Applied Info") != string::npos)
+	{
+	  for (size_t k = 0; k < sizeof (applied_keys) / sizeof (applied_keys[0]); k++)
+	    {
+	      if (key == applied_keys[k].key)
+		{
+		  applied[applied_keys[k].name] = val;
+		}
+	    }
+	}
+      else if (section.find ("Active Info") != string::npos)
+	{
+	  Json::Value &info = (section.find ("Copied") != string::npos) ? copied : active;
+	  if (key == "HA server state")
+	    {
+	      info["ha_server_state"] = val;
+	    }
+	  else if (key == "HA promotion time")
+	    {
+	      /* "09:46:09.000 AM 12/02/2026 (1796172369)" */
+	      size_t lp = val.rfind ('(');
+	      size_t rp = val.rfind (')');
+	      if (lp != string::npos && rp != string::npos && rp > lp)
+		{
+		  info["ha_promotion_time"] = val.substr (lp + 1, rp - lp - 1);
+		}
+	    }
+	}
+    }
+  response["applied"] = applied;
+  response["copied_active_info"] = copied;
+  response["active_info"] = active;
+}
+
 static int _read_apply_info_cmd_output (const string &stdout_file, const string &stderr_file, string (& str_result)[8])
 {
   ifstream in_file;
@@ -2058,6 +2137,7 @@ int ext_get_ha_apply_info (Json::Value &request, Json::Value &response)
 
   response["copied_active_eof_lsa"] = copied_active_eof_lsa;
   response["active_eof_lsa"] = active_eof_lsa;
+  _read_apply_info_details (stdout_log_file, response);
 
   unlink (stdout_log_file);
   unlink (stderr_log_file);

@@ -632,7 +632,6 @@ typedef struct
   int iMetricsInterval;		/* cms_metrics_interval (seconds) */
   int iMetricsSpaceInterval;	/* cms_metrics_space_interval (seconds) */
   int iMetricsAuth;		/* cms_metrics_auth: TRUE for BASIC, FALSE for NONE */
-  int iMetricsCmdTimeout;	/* cms_metrics_cmd_timeout (seconds) */
   int iMetricsLockEvents;	/* cms_metrics_lock_events (YES/NO) */
   int iMetricsLockEventLabels;	/* cms_metrics_lock_event_labels: METRICS_LOCK_LABEL_* bits */
 } sys_config;

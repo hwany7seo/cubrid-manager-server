@@ -139,6 +139,9 @@ VOLATILE_KEYS = frozenset((
     "file_table_size", "file_count", "totalnum", "total_size",
     # job id of an async (or timed out) request, new on every run
     "uuid",
+    # unix times added for /metrics: last CAS access, job queue arrival, and
+    # the start of the statdump that start_statdump runs or reports
+    "as_last_access_epoch", "job_recv_epoch", "started",
     # lockdb: memory of the object lock table, the allocated entries and
     # resources times their struct sizes. It grows with the locks the run has
     # held so far and changes with the engine build.

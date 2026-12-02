@@ -15,13 +15,13 @@ and nothing runs unless `cms_metrics=YES`.
  │  (no utility runs)                             cms_metrics_   │
  │                                                interval s     │
  │                 host:     /proc, statvfs                      │
- │                 database: startinfo, /proc/<cub_server pid>   │
- │                 statdump: `cub_admin statdump -c -i 5 <db>`   │
- │                           watcher per active database         │
- │                 space:    spacedb, every cms_metrics_space_   │
- │                           interval s                          │
- │                 broker:   broker / CAS shared memory          │
- │                 ha:       cub_commdb -N/-L, applyinfo         │
+ │                 database: startinfo, getdbprocstat tasks;     │
+ │                           /proc/<cub_server pid>              │
+ │                 statdump: start_statdump, statdump tasks      │
+ │                 space:    dbspaceinfo task, every cms_metrics_│
+ │                           space_interval s                    │
+ │                 broker:   getbrokersinfo, getbrokerstatus     │
+ │                 ha:       heartbeatlist, gethaapplyinfo tasks │
  │                 lockevent: .event file the server has open    │
  └──────────────────────────────────────────────────────────────┘
 ```
@@ -30,14 +30,20 @@ and nothing runs unless `cms_metrics=YES`.
   (`cm_httpd.cpp`), so it uses the key pair of cub_manager (self-signed by default).
 * **Asynchronous collection.** A background thread collects and renders a snapshot; a scrape
   only copies it, so it never blocks `/cm_api` and never runs a CUBRID utility.
-* **statdump watchers.** The server counts its execution statistics only while a client
-  watches them (`perfmon` watchers), so a one-shot `cubrid statdump` reads zeros. For every
-  active database cub_manager keeps one `cub_admin statdump -c -i 5 <db>` (what `cubrid
-  statdump` runs) attached: it keeps the
-  statistics on and prints a cumulative block every 5 seconds, which the collector parses.
-  The watcher is restarted when it exits or stays silent, and stopped when the database
-  stops. Counters therefore count from when the watch started
-  (`cubrid_db_statdump_watch_start_time_seconds`); use `rate()`/`increase()`.
+* **Through the CMS tasks.** Everything about CUBRID is read through the tasks that
+  `/cm_api` serves (the ones CUBRID Manager uses), called in process by name
+  (`cm_metrics_source.cpp`): `startinfo`, `getdbprocstat`, `dbspaceinfo`, `getbrokersinfo`,
+  `getbrokerstatus`, `heartbeatlist`, `gethaapplyinfo`, `start_statdump`, `statdump`. There
+  is one implementation per CUBRID source, shared with `/cm_api`, and `/metrics` has no
+  engine dependency of its own: `cm_metrics.cpp` is compiled without the `cm_common`
+  include directory, so a direct engine call there does not build. Only the host metrics,
+  the per-process details (`/proc/<pid>`) and the event log are read directly.
+* **Statistics kept on.** The server counts its execution statistics only while a client
+  watches them (`perfmon` watchers), so a one-shot `cubrid statdump` reads zeros. Every
+  cycle, for every active database, the `start_statdump` task makes sure a
+  `cubrid statdump -i` runs (the same one CUBRID Manager starts and stops: one per database,
+  shared), and the `statdump` task reads every item. Counters therefore count from when the
+  watch started (`cubrid_db_statdump_watch_start_time_seconds`); use `rate()`/`increase()`.
 * **Deadlocks from the event log.** The server writes one `DEADLOCK` entry per deadlock
   victim and one `LOCK_TIMEOUT` entry per lock timeout to
   `$CUBRID/log/server/<db>_<boot time>.event` (`<db>_latest.event` links to it). The
@@ -55,7 +61,6 @@ and nothing runs unless `cms_metrics=YES`.
 | `cms_metrics_interval` | 5 - 3600 | 15 | Seconds between collections. |
 | `cms_metrics_space_interval` | 5 - 86400 | 60 | Seconds between volume (`spacedb`) collections. |
 | `cms_metrics_auth` | BASIC / NONE | BASIC | HTTP basic authentication with a user of `cm.pass`. |
-| `cms_metrics_cmd_timeout` | 1 - 300 | 10 | Extra seconds a statdump watcher may stay silent before it is restarted. |
 | `cms_metrics_lock_events` | YES / NO | YES | Count the `DEADLOCK` / `LOCK_TIMEOUT` entries of the event log. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | Also count deadlock victims by table and/or by client program. |
 
@@ -99,13 +104,15 @@ scrape_configs:
 
 When CUBRID heartbeat runs on the host (`ha_mode=on`), the `ha` collector adds:
 
-* nodes, from `cub_commdb -N --verbose`: state of every node as seen from this host,
-  priority, score and missed heartbeats (`cubrid_ha_node_*`, `cubrid_ha_is_master`);
-* processes, from `cub_commdb -L`: the local server, copylogdb and applylogdb with their
+* nodes, from the `heartbeatlist` task with `verbose:y` (`cubrid heartbeat list -v`): state
+  of every node as seen from this host, priority, score and missed heartbeats
+  (`cubrid_ha_node_*`, `cubrid_ha_is_master`);
+* processes, from the same task: the local server, copylogdb and applylogdb with their
   registration state (`cubrid_ha_process_*`, `cubrid_ha_server_state`);
-* replication progress, from `cub_admin applyinfo -L <copied log> -r <peer> -a <db>` for every
-  copylogdb: records applied by kind, end of the copied and the source log, copy and apply
-  delay in log pages and estimated seconds (`cubrid_ha_applied_total`, `cubrid_ha_*_delay_*`).
+* replication progress, from the `gethaapplyinfo` task (`cubrid applyinfo -L <copied log>
+  -r <peer> -a <db>`) for every copylogdb: records applied by kind, end of the copied and the
+  source log, copy and apply delay in log pages and estimated seconds
+  (`cubrid_ha_applied_total`, `cubrid_ha_*_delay_*`).
 
 Without heartbeat only `cubrid_ha_enabled 0` is exported. Scrape every node and give each
 target a `node` label; the role of a node is `cubrid_ha_is_master`.
@@ -155,6 +162,22 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
 `Num_lock_deadlocks` in statdump, that engine counter is exported as
 `cubrid_db_deadlocks_total` and the event log count as `cubrid_db_deadlock_events_total`.
 
+## Task fields added for /metrics
+
+`/metrics` reads the same tasks as `/cm_api`, so what it needs beyond their earlier answers
+was added to the tasks. Every addition is a new field or an opt-in request option; existing
+fields and the default answers are unchanged.
+
+| Task | Added |
+|---|---|
+| `getbrokersinfo` | `min_as`, `max_as` per running broker |
+| `getbrokerstatus` | per CAS `as_num_requests_received`, `as_num_interrupts`, `as_last_access_epoch` (unix s); per job `job_recv_epoch` (unix s) |
+| `getdbprocstat` | `pid` per server |
+| `heartbeatlist` | request `verbose:y` runs `heartbeat list -v` and adds `score`, `missed_heartbeat` per node |
+| `gethaapplyinfo` | `applied` {insert, update, delete, schema, commit, fail}; `copied_active_info` / `active_info` {`ha_server_state`, `ha_promotion_time` (unix s)} |
+| `statdump` | request `allitems:y` adds a `statitems` block with every item printed, including those the fixed fields have no place for (e.g. `Num_lock_deadlocks`, `Num_plan_cache_entries`) |
+| `start_statdump` | `started` (unix s); when one already runs, `pid` and `started` of it. Takes over a statdump left by an earlier cub_manager instead of starting another |
+
 ## Known limitations
 
 * **Deadlocks after a rotation.** After the event log rotated, a cub_manager restart can
@@ -162,13 +185,18 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
   counter reset for Prometheus). Three rotations within one collection cycle lose a file;
   this needs `error_log_size` near its minimum (8000 bytes; the default is 512 MB). Events
   of a server that does not write the event log (no permission, disk full) are not counted.
-* **Counting while watched.** Execution statistics only count while a statdump watcher
-  (or another watcher, or `stats_on=yes`) is attached. Activity during a gap (cub_manager
-  stopped, watcher restarting) is not counted; the counters do not reset, so `rate()` just
-  sees a lower increase for that gap.
-* **One connection per database.** Each watcher is a client of its database (like any
-  `cubrid statdump -i`). It ends with cub_manager (`PR_SET_PDEATHSIG`) and when the
-  database stops, and it does not block `cubrid server stop`.
+* **Counting while watched.** Execution statistics only count while a `cubrid statdump -i`
+  (or another watcher, or `stats_on=yes`) is attached. The one `start_statdump` runs keeps
+  running when cub_manager stops, and the next cub_manager takes it over instead of starting
+  another (`start_statdump` looks for one left by an earlier cub_manager). If a CUBRID
+  Manager client stops it (`stop_statdump`), the next cycle starts it again
+  (`cubrid_db_statdump_watcher_restarts_total`); activity in between is not counted, and the
+  counters do not reset, so `rate()` just sees a lower increase for that gap.
+* **One connection per database.** That statdump is a client of its database (like any
+  `cubrid statdump -i`), and each cycle runs one more short `cubrid statdump` per database.
+* **No timeout on the utilities.** The tasks run the CUBRID utilities and wait for them, as
+  they do for `/cm_api`; a utility that hangs stops the collection (the snapshot then ages,
+  `cubrid_cms_metrics_snapshot_age_seconds`).
 * **Log volumes** are reported with their size only (`cubrid_db_log_volume_bytes`):
   `spacedb` gives no used/free for them.
 * **Platform.** The host, database-process and statdump collectors are Linux-only; on
@@ -176,7 +204,7 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
 
 ## Metric reference
 
-Besides the families below, every `Name = value` item of `cubrid statdump -c` (536 on
+Besides the families below, every `Name = value` item of `cubrid statdump` (536 on
 11.5) is exported as `cubrid_db_statdump{db, stat}` (untyped; `Num_*` items are
 cumulative counters, the others gauges or ratios as printed).
 
@@ -264,10 +292,9 @@ cumulative counters, the others gauges or ratios as printed).
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
-| `cubrid_db_statdump_watcher_up` | gauge | db | Whether the cubrid statdump watcher of the database runs. |
-| `cubrid_db_statdump_watcher_restarts_total` | counter | db | Restarts of the cubrid statdump watcher. |
-| `cubrid_db_statdump_success` | gauge | db | Whether a statdump block of the database is available. |
-| `cubrid_db_statdump_age_seconds` | gauge | db | Age of the statdump block exposed for the database. |
+| `cubrid_db_statdump_watcher_up` | gauge | db | Whether the cubrid statdump that keeps the statistics on runs. |
+| `cubrid_db_statdump_watcher_restarts_total` | counter | db | Times the cubrid statdump that keeps the statistics on was started again. |
+| `cubrid_db_statdump_success` | gauge | db | Whether the statdump of the database succeeded. |
 | `cubrid_db_statdump_watch_start_time_seconds` | gauge | db | When the statistics watch of the database started (counters only count while watched). |
 | `cubrid_db_transactions_total` | counter | db, result | Transactions ended, by result. |
 | `cubrid_db_savepoints_total` | counter | db | Savepoints taken. |
@@ -305,7 +332,7 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_db_page_read_ahead_total` | counter | db | Data pages read ahead. |
 | `cubrid_db_vacuum_log_pages_total` | counter | db | Log pages processed by vacuum. |
 | `cubrid_db_vacuum_log_pages_pending` | gauge | db | Log pages waiting for vacuum. |
-| `cubrid_db_statdump` | untyped | db, stat | Every item of cubrid statdump -c, as printed (counters are cumulative while watched). |
+| `cubrid_db_statdump` | untyped | db, stat | Every item of cubrid statdump, as printed (counters are cumulative while watched). |
 
 ### Database: lock events
 
@@ -356,8 +383,8 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_broker_cas_min` | gauge | broker | MIN_NUM_APPL_SERVER of the broker. |
 | `cubrid_broker_cas_max` | gauge | broker | MAX_NUM_APPL_SERVER of the broker. |
 | `cubrid_broker_job_queue` | gauge | broker | Requests waiting in the job queue of the broker. |
-| `cubrid_broker_threads` | gauge | broker | Threads of the broker process. |
-| `cubrid_broker_cpu_percent` | gauge | broker | CPU usage of the broker process, in percent. |
+| `cubrid_broker_threads` | gauge | broker | Threads of the broker process (`/proc/<pid>/stat`). |
+| `cubrid_broker_cpu_percent` | gauge | broker | CPU usage of the broker process since the previous collection, in percent of one CPU (from the second collection on). |
 | `cubrid_broker_requests_total` | counter | broker | Requests handled by the CAS of the broker. |
 | `cubrid_broker_transactions_total` | counter | broker | Transactions processed by the CAS of the broker. |
 | `cubrid_broker_queries_total` | counter | broker | Queries processed by the CAS of the broker. |
@@ -381,6 +408,6 @@ cumulative counters, the others gauges or ratios as printed).
 | `cubrid_cas_error_queries_total` | counter | broker, cas | Queries of the CAS that failed. |
 | `cubrid_cas_long_queries_total` | counter | broker, cas | Long queries of the CAS. |
 | `cubrid_cas_long_transactions_total` | counter | broker, cas | Long transactions of the CAS. |
-| `cubrid_cas_cpu_percent` | gauge | broker, cas | CPU usage of the CAS process, in percent. |
+| `cubrid_cas_cpu_percent` | gauge | broker, cas | CPU usage of the CAS process since the previous collection, in percent of one CPU (from the second collection on). |
 | `cubrid_cas_memory_bytes` | gauge | broker, cas | Process size of the CAS. |
 | `cubrid_cas_last_access_age_seconds` | gauge | broker, cas | Seconds since the CAS was last accessed. |

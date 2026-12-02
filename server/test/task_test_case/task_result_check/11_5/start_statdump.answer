@@ -1,6 +1,7 @@
 {
    "note": "demodb",
    "pid": "<volatile>",
+   "started": "<volatile>",
    "status": "success",
    "task": "start_statdump"
 }

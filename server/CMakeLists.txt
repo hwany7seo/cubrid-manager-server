@@ -193,7 +193,7 @@ set(CUB_MANAGER_SOURCES
   ${CMS_SRC_DIR}/cm_auto_task.cpp
   ${CMS_SRC_DIR}/cm_httpd.cpp
   ${CMS_SRC_DIR}/cm_mon_stat.cpp
-  ${CMS_SRC_DIR}/cm_metrics.cpp
+  ${CMS_SRC_DIR}/cm_metrics_source.cpp
   ${CMS_SRC_DIR}/cm_user.cpp
   ${CMS_SRC_DIR}/cm_http_server.cpp
   ${CMS_SRC_DIR}/cm_server_extend_interface.cpp
@@ -215,7 +215,20 @@ target_include_directories(cm_admin PRIVATE
 target_link_libraries(cm_admin PRIVATE
   ${CMS_CUBRID_LIBS} ${CMS_OPENSSL_LIBS} Threads::Threads ${CMAKE_DL_LIBS})
 
-add_executable(cub_manager ${CUB_MANAGER_SOURCES})
+# cm_metrics.cpp (/metrics) reads CUBRID only through the CMS tasks of
+# cm_metrics_source.h. It is compiled without the cm_common include directory
+# (${CMS_CUBRID_INCLUDES}), so that a direct call of an engine function from
+# /metrics - cm_get_broker_info (), nv_* and the like - fails to build instead of
+# adding an engine dependency to it.
+add_library(cms_metrics OBJECT ${CMS_SRC_DIR}/cm_metrics.cpp)
+target_compile_definitions(cms_metrics PRIVATE
+  ${CMS_SYS_DEFS} ${CMS_COMMON_DEFS} ${CMS_VERSION_DEFS}
+  FSERVER_SLAVE JSON_SUPPORT EVENT__HAVE_OPENSSL _FILE_OFFSET_BITS=64)
+target_compile_options(cms_metrics PRIVATE ${CMS_WARN_FLAGS})
+target_include_directories(cms_metrics PRIVATE
+  ${CMAKE_CURRENT_BINARY_DIR} ${CMS_SRC_DIR} ${CMS_EXTERNAL_INCLUDES} ${CMS_OPENSSL_INCLUDES})
+
+add_executable(cub_manager ${CUB_MANAGER_SOURCES} $<TARGET_OBJECTS:cms_metrics>)
 target_compile_definitions(cub_manager PRIVATE
   ${CMS_SYS_DEFS} ${CMS_COMMON_DEFS} ${CMS_VERSION_DEFS}
   FSERVER_SLAVE JSON_SUPPORT EVENT__HAVE_OPENSSL _FILE_OFFSET_BITS=64)
@@ -238,6 +251,7 @@ target_link_options(cub_manager PRIVATE -no-pie)
 if(NOT CMS_STANDALONE)
   add_dependencies(cm_admin ${LIBOPENSSL_TARGET})
   add_dependencies(cub_manager ${LIBOPENSSL_TARGET})
+  add_dependencies(cms_metrics ${LIBOPENSSL_TARGET})
 endif()
 
 # ---------------------------------------------------------------------------- install
