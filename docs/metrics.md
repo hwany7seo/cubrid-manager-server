@@ -22,7 +22,7 @@ and nothing runs unless `cms_metrics=YES`.
  │                           interval s                          │
  │                 broker:   broker / CAS shared memory          │
  │                 ha:       cub_commdb -N/-L, applyinfo         │
- │                 lockevent: log/server/<db>_latest.event       │
+ │                 lockevent: .event file the server has open    │
  └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -129,7 +129,11 @@ wait:
   lock: S_LOCK (transaction self-lock, ..., table=dba.dl_test, wanted=X_LOCK)
 ```
 
-The `lockevent` collector, for every `$CUBRID/log/server/<db>_latest.event`:
+The `lockevent` collector follows, for every database, the event log the server process has
+open (`/proc/<pid>/fd`), so it reads the file the server really writes whatever the install
+layout; for a database that is not running it follows `<db>_latest.event` in the server log
+directory (`$CUBRID/log/server`, and the directories running servers write to). It:
+
 
 * exports `cubrid_db_deadlocks_total` (victims), `cubrid_db_lock_timeouts_total` and the time of
   the last of each;

@@ -30,7 +30,8 @@
  *   space      ts_dbspaceinfo (cubrid spacedb) every cms_metrics_space_interval
  *   broker     cm_get_broker_info, cm_get_cas_info (broker shared memory)
  *   ha         cub_commdb -N/-L (heartbeat nodes and processes), cub_admin applyinfo
- *   lockevent  $CUBRID/log/server/<db>_latest.event (DEADLOCK / LOCK_TIMEOUT entries)
+ *   lockevent  the .event file the server has open (/proc/<pid>/fd), else
+ *              $CUBRID/log/server/<db>_latest.event (DEADLOCK / LOCK_TIMEOUT entries)
  */
 
 #include <string.h>
@@ -638,6 +639,11 @@ collect_host (prom_writer &w)
 /* collector: database                                                        */
 /* ------------------------------------------------------------------------- */
 
+#if !defined (WINDOWS)
+/* pid of the server of each running database, from the last database collection */
+static map<string, int> g_db_server_pids;
+#endif
+
 struct active_db
 {
   string name;
@@ -714,6 +720,7 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
   T_CM_ERROR err;
   memset (&err, 0, sizeof (err));
   T_CM_DB_PROC_STAT_ALL *all = cms_get_db_proc_stat_all (&err);
+  g_db_server_pids.clear ();
   if (all != NULL)
     {
       double tck = (double) sysconf (_SC_CLK_TCK);
@@ -746,6 +753,7 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 	      continue;
 	    }
 	  w.add ("cubrid_db_server_pid", "gauge", "Process id of the database server.", L ("db", db), pid);
+	  g_db_server_pids[db] = pid;
 
 	  if (read_file (base + "/stat", content))
 	    {
@@ -1898,7 +1906,9 @@ collect_brokers (prom_writer &w)
  * entry per lock timeout to $CUBRID/log/server/<db>_<boot time>.event, which
  * <db>_latest.event links to. This collector follows that file, reading only
  * what was added since the last cycle, and counts the entries. It needs no
- * CUBRID API: only the file and the documented entry format.
+ * CUBRID API: only the file and the documented entry format. For a running
+ * server the file is the one the server process has open (/proc/<pid>/fd), so
+ * the log directory is never assumed; the link is used for stopped servers.
  *
  * The counters are "since the server started" (the event file is per server
  * boot), so they come out the same after a cub_manager restart: a new file
@@ -2168,7 +2178,7 @@ struct lockevent_file
   }
 
   /* one cycle: follow the link, handle restart/rotation, read what is new */
-  bool update (const string &link)
+  bool update (const string &link)	/* the file, or a link to it */
   {
     char rp[PATH_MAX];
     struct stat st;
@@ -2238,31 +2248,127 @@ struct lockevent_file
 };
 
 static map<string, lockevent_file> g_lockevents;
+/* the event log a running server has open: db -> (server pid, path) */
+static map<string, pair<int, string> > g_server_event_files;
 
-static bool
-collect_lockevents (prom_writer &w)
+/*
+ * server_event_file () - the .event file the server process has open. This is
+ * the file the server really writes, wherever its log directory is, so the
+ * collector does not depend on the install layout.
+ */
+static string
+server_event_file (int pid)
 {
-  string dir = string (sco.szCubrid) + "/log/server";
-  const string suffix = "_latest.event";
-  set<string> found;
-  bool ok = true;
+  string dir = "/proc/" + itos (pid) + "/fd";
+  string found;
+  char buf[PATH_MAX];
   DIR *dp;
   struct dirent *de;
 
   dp = opendir (dir.c_str ());
   if (dp == NULL)
     {
-      return false;
+      return found;
     }
   while ((de = readdir (dp)) != NULL)
     {
-      string n = de->d_name;
-      if (n.size () > suffix.size () && n.compare (n.size () - suffix.size (), suffix.size (), suffix) == 0)
+      if (de->d_name[0] == '.')
 	{
-	  found.insert (n.substr (0, n.size () - suffix.size ()));
+	  continue;
+	}
+      ssize_t n = readlink ((dir + "/" + de->d_name).c_str (), buf, sizeof (buf) - 1);
+      if (n > 6)
+	{
+	  buf[n] = '\0';
+	  if (strcmp (buf + n - 6, ".event") == 0)
+	    {
+	      found = buf;
+	      break;
+	    }
 	}
     }
   closedir (dp);
+  return found;
+}
+
+static bool
+collect_lockevents (prom_writer &w)
+{
+  const string suffix = "_latest.event";
+  map<string, string> sources;	/* db -> the file, or the <db>_latest.event link, to follow */
+  set<string> dirs;
+  set<string> found;
+  bool ok = true;
+  bool any_dir = false;
+
+  /* running databases: the file the server has open (looked up again when the pid changes) */
+  for (map<string, pair<int, string> >::iterator it = g_server_event_files.begin ();
+       it != g_server_event_files.end ();)
+    {
+      if (g_db_server_pids.count (it->first) == 0)
+	{
+	  g_server_event_files.erase (it++);
+	}
+      else
+	{
+	  ++it;
+	}
+    }
+  for (map<string, int>::iterator it = g_db_server_pids.begin (); it != g_db_server_pids.end (); ++it)
+    {
+      pair<int, string> &c = g_server_event_files[it->first];
+      struct stat st;
+
+      if (c.first != it->second || c.second.empty () || stat (c.second.c_str (), &st) != 0)
+	{
+	  c.first = it->second;
+	  c.second = server_event_file (it->second);
+	}
+      if (!c.second.empty ())
+	{
+	  sources[it->first] = c.second;
+	  dirs.insert (c.second.substr (0, c.second.rfind ('/')));
+	}
+    }
+
+  /*
+   * stopped databases: <db>_latest.event in the server log directory, which is
+   * $CUBRID/log/server for every server (envvar_logdir_file ()), plus the
+   * directories the running servers write to
+   */
+  dirs.insert (string (sco.szCubrid) + "/log/server");
+  for (set<string>::iterator d = dirs.begin (); d != dirs.end (); ++d)
+    {
+      DIR *dp = opendir (d->c_str ());
+      struct dirent *de;
+
+      if (dp == NULL)
+	{
+	  continue;
+	}
+      any_dir = true;
+      while ((de = readdir (dp)) != NULL)
+	{
+	  string n = de->d_name;
+	  if (n.size () > suffix.size () && n.compare (n.size () - suffix.size (), suffix.size (), suffix) == 0)
+	    {
+	      string db = n.substr (0, n.size () - suffix.size ());
+	      if (sources.count (db) == 0)
+		{
+		  sources[db] = *d + "/" + n;
+		}
+	    }
+	}
+      closedir (dp);
+    }
+  if (!any_dir && sources.empty ())
+    {
+      return false;
+    }
+  for (map<string, string>::iterator it = sources.begin (); it != sources.end (); ++it)
+    {
+      found.insert (it->first);
+    }
 
   for (map<string, lockevent_file>::iterator it = g_lockevents.begin (); it != g_lockevents.end ();)
     {
@@ -2286,7 +2392,7 @@ collect_lockevents (prom_writer &w)
       lockevent_file &f = g_lockevents[db];
       label_list lb = L ("db", db);
 
-      if (!f.update (dir + "/" + db + suffix))
+      if (!f.update (sources[db]))
 	{
 	  /* the link of a removed database, or no permission */
 	  if (f.fd < 0)
