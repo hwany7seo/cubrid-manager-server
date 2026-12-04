@@ -1,3 +1,5 @@
+<p align="right"><b>English</b> | <a href="metrics_kr.md">한국어</a></p>
+
 # Prometheus metrics (`GET /metrics`)
 
 cub_manager can expose CUBRID host, database, volume and broker metrics in the
