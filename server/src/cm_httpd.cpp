@@ -65,6 +65,7 @@
 #include "cm_server_interface.h"
 #include "cm_server_stat.h"
 #include "cm_server_extend_interface.h"
+#include "cm_cmd_exec.h"
 #include "cm_user.h"
 #include "cm_session_ip.h"
 #include "cm_mon_stat.h"
@@ -1189,6 +1190,9 @@ main (int argc, char **argv)
 
   /* before any thread that serves requests or runs auto jobs starts */
   restore_statdump_entries ();
+
+  /* the threads below only read what it finds */
+  find_util_json_support ();
 
   start_auto_thread ();
 

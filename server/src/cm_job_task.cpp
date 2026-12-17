@@ -58,6 +58,8 @@
 #endif
 
 
+#include <json/json.h>
+
 #include "cm_log.h"
 #include "cm_stat.h"
 #include "cm_porting.h"
@@ -435,6 +437,9 @@ static int _verify_user_passwd (char *dbname, char *dbuser, char *dbpasswd,
 
 static int get_sql_info (char *dbmt_file, int *file_size);
 static int get_sql_text (char *tmpfile, char *query_p, TS_SQL_INFO *qry_info, int query_file_size);
+static std::string util_json_string (const Json::Value &object, const char *key);
+static void tranlist_json_to_response (const Json::Value &root, const char *dbname, nvplist *res);
+static void paramdump_json_group_to_response (const Json::Value &root, const char *group, nvplist *res);
 static int get_next_sqltext (FILE *qfp, char *qry_buf, int offset, int query_file_size);
 
 static bool loaddb_path_given (const char *path);
@@ -5063,6 +5068,7 @@ ts_paramdump (nvplist *req, nvplist *res, char *_dbmt_error)
   FILE *infile = NULL;
   char tmpfilepath[PATH_MAX];
   int retval = ERR_NO_ERROR;
+  bool use_json = util_json_supported (UTIL_OPTION_PARAMDUMP);
 
   cubrid_err_file[0] = '\0';
 
@@ -5103,7 +5109,12 @@ ts_paramdump (nvplist *req, nvplist *res, char *_dbmt_error)
       argv[argc++] = "--" PARAMDUMP_BOTH_L;
     }
 
-  if (CUBRID_VERS (cubrid_version_major,cubrid_version_minor) >= 1105)
+  if (use_json)
+    {
+      /* the parameters of --for-cm, as JSON */
+      argv[argc++] = UTIL_JSON_OPTION;
+    }
+  else if (CUBRID_VERS (cubrid_version_major,cubrid_version_minor) >= 1105)
     {
       argv[argc++] = "--" PLANDUMP_FOR_CM;
     }
@@ -5143,6 +5154,21 @@ ts_paramdump (nvplist *req, nvplist *res, char *_dbmt_error)
 
   /* add dbname to response. */
   nv_add_nvp (res, "dbname", dbname);
+
+  if (use_json)
+    {
+      Json::Value root;
+
+      if (read_util_json_file (tmpfilepath, UTIL_OPTION_PARAMDUMP, root, _dbmt_error, DBMT_ERROR_MSG_SIZE) != 0)
+	{
+	  retval = ERR_WITH_MSG;
+	  goto rm_tmpfile;
+	}
+
+      paramdump_json_group_to_response (root, "client", res);
+      paramdump_json_group_to_response (root, "server", res);
+      goto rm_tmpfile;
+    }
 
   if ((infile = fopen (tmpfilepath, "r")) == NULL)
     {
@@ -8554,6 +8580,7 @@ ts_get_tran_info (nvplist *req, nvplist *res, char *_dbmt_error)
   int query_file_size;
   TS_SQL_INFO *sql_info = NULL;
   int has_comma[] = {0, 0, 0, 0, 0, 0, 0, 1, 0};
+  bool use_json = util_json_supported (UTIL_OPTION_TRANLIST);
 
   cmd_name[0] = '\0';
   buf[0] = '\0';
@@ -8604,6 +8631,11 @@ ts_get_tran_info (nvplist *req, nvplist *res, char *_dbmt_error)
 	}
     }
 
+  if (use_json)
+    {
+      argv[argc++] = UTIL_JSON_OPTION;
+    }
+
   if (ha_mode != 0)
     {
       append_host_to_dbname (dbname_at_hostname, dbname,
@@ -8648,6 +8680,24 @@ ts_get_tran_info (nvplist *req, nvplist *res, char *_dbmt_error)
     }
 
   fclose (infile);
+
+  if (use_json)
+    {
+      Json::Value root;
+
+      if (read_util_json_file (tmpfile, UTIL_OPTION_TRANLIST, root, _dbmt_error, DBMT_ERROR_MSG_SIZE) != 0)
+	{
+	  retval = ERR_WITH_MSG;
+	}
+      else
+	{
+	  tranlist_json_to_response (root, dbname, res);
+	  retval = ERR_NO_ERROR;
+	}
+      unlink (tmpfile);
+      unlink (errfile);
+      return retval;
+    }
 
   if ((num_queries = get_sql_info (tmpfile, &query_file_size)) > 0)
     {
@@ -8756,6 +8806,112 @@ ts_get_tran_info (nvplist *req, nvplist *res, char *_dbmt_error)
  * Find file size of output file from 'cubrid tranlist database'
  * and number of SQL inside in it. (for calloc info)
  */
+
+/*
+ * util_json_string () - a string member of an object of a utility's JSON
+ *   output; "" if it is missing or not a string
+ */
+static std::string
+util_json_string (const Json::Value &object, const char *key)
+{
+  if (!object.isObject () || !object.isMember (key) || !object[key].isString ())
+    {
+      return "";
+    }
+
+  return object[key].asString ();
+}
+
+/*
+ * tranlist_json_to_response () - make the response of gettransactioninfo
+ *   from 'cubrid tranlist --json'
+ *   root (in): the JSON object tranlist wrote
+ *   dbname (in):
+ *   res (out):
+ *
+ *   The response is the one made from the text output: "tranindex" is the
+ *   index followed by the state in parentheses, "SQL_ID" is "empty" for no
+ *   query, and "SQL_Text" is there when the transaction runs a query.
+ */
+static void
+tranlist_json_to_response (const Json::Value &root, const char *dbname, nvplist *res)
+{
+  nv_add_nvp (res, "dbname", dbname);
+  nv_add_nvp (res, "open", "transactioninfo");
+
+  if (root.isMember ("transactions") && root["transactions"].isArray ())
+    {
+      const Json::Value &trans = root["transactions"];
+
+      for (Json::Value::ArrayIndex i = 0; i < trans.size (); i++)
+	{
+	  const Json::Value &tran = trans[i];
+	  std::string tranindex = util_json_string (tran, "tran_index") + "(" + util_json_string (tran, "state") + ")";
+	  std::string sql_id = util_json_string (tran, "sql_id");
+
+	  nv_add_nvp (res, "open", "transaction");
+	  nv_add_nvp (res, "tranindex", tranindex.c_str ());
+	  nv_add_nvp (res, ENCRYPT_ARG ("user"), util_json_string (tran, "user").c_str ());
+	  nv_add_nvp (res, "host", util_json_string (tran, "host").c_str ());
+	  nv_add_nvp (res, "pid", util_json_string (tran, "pid").c_str ());
+	  nv_add_nvp (res, "program", util_json_string (tran, "program").c_str ());
+	  nv_add_nvp (res, "query_time", util_json_string (tran, "query_time").c_str ());
+	  nv_add_nvp (res, "tran_time", util_json_string (tran, "tran_time").c_str ());
+	  nv_add_nvp (res, "wait_for_lock_holder", util_json_string (tran, "wait_for_lock_holder").c_str ());
+	  if (sql_id.empty ())
+	    {
+	      nv_add_nvp (res, "SQL_ID", "empty");
+	    }
+	  else
+	    {
+	      nv_add_nvp (res, "SQL_ID", sql_id.c_str ());
+	      if (tran.isMember ("sql_text"))
+		{
+		  nv_add_nvp (res, "SQL_Text", util_json_string (tran, "sql_text").c_str ());
+		}
+	    }
+	  nv_add_nvp (res, "close", "transaction");
+	}
+    }
+
+  nv_add_nvp (res, "close", "transactioninfo");
+}
+
+/*
+ * paramdump_json_group_to_response () - add a group of 'cubrid paramdump --json'
+ *   to the response of paramdump
+ *   root (in): the JSON object paramdump wrote
+ *   group (in): "client" or "server", an array of one object of name: value
+ *   res (out): the group, as the one made from the text output
+ */
+static void
+paramdump_json_group_to_response (const Json::Value &root, const char *group, nvplist *res)
+{
+  if (!root.isMember (group) || !root[group].isArray ())
+    {
+      return;
+    }
+
+  const Json::Value &objects = root[group];
+
+  for (Json::Value::ArrayIndex i = 0; i < objects.size (); i++)
+    {
+      Json::Value::Members names;
+
+      if (!objects[i].isObject ())
+	{
+	  continue;
+	}
+
+      nv_add_nvp (res, "open", group);
+      names = objects[i].getMemberNames ();
+      for (size_t j = 0; j < names.size (); j++)
+	{
+	  nv_add_nvp (res, names[j].c_str (), util_json_string (objects[i], names[j].c_str ()).c_str ());
+	}
+      nv_add_nvp (res, "close", group);
+    }
+}
 
 static int
 get_sql_info (char *dbmt_file, int *file_size)
@@ -13033,6 +13189,7 @@ cmd_changemode (char *dbname, char *modify, char *force,
   FILE *outputfile;
   char tmpfilepath[PATH_MAX];
   int retval = ERR_NO_ERROR;
+  bool use_json = util_json_supported (UTIL_OPTION_CHANGEMODE);
 
   cubrid_err_file[0] = '\0';
 
@@ -13067,6 +13224,11 @@ cmd_changemode (char *dbname, char *modify, char *force,
 	}
     }
 
+  if (use_json)
+    {
+      argv[argc++] = UTIL_JSON_OPTION;
+    }
+
   if (ha_mode != 0)
     {
       append_host_to_dbname (dbname_at_hostname, dbname,
@@ -13090,6 +13252,24 @@ cmd_changemode (char *dbname, char *modify, char *force,
   if (read_error_file (cubrid_err_file, _dbmt_error, DBMT_ERROR_MSG_SIZE) < 0)
     {
       retval = ERR_WITH_MSG;
+      goto error_return;
+    }
+
+  if (use_json)
+    {
+      Json::Value root;
+
+      if (read_util_json_file (tmpfilepath, UTIL_OPTION_CHANGEMODE, root, _dbmt_error, DBMT_ERROR_MSG_SIZE) != 0
+	  || util_json_string (root, "server_mode").empty ())
+	{
+	  strcpy_limit (server_mode_out, "<unknown>", mode_len);
+	  strcpy_limit (_dbmt_error, "unknown database mode.", DBMT_ERROR_MSG_SIZE);
+	  retval = ERR_WITH_MSG;
+	  goto error_return;
+	}
+
+      strcpy_limit (server_mode_out, util_json_string (root, "server_mode").c_str (), mode_len);
+      /* the clean-up of error_return, which returns retval (ERR_NO_ERROR here) */
       goto error_return;
     }
 

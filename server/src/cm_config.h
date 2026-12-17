@@ -105,6 +105,7 @@
 #define UTIL_OPTION_UNLOADDB                    "unloaddb"
 #define UTIL_OPTION_COMPACTDB                   "compactdb"
 #define UTIL_OPTION_PARAMDUMP                   "paramdump"
+#define UTIL_OPTION_STATDUMP                    "statdump"
 #define UTIL_OPTION_CHANGEMODE                  "changemode"
 #define UTIL_OPTION_COPYLOGDB                   "copylogdb"
 #define UTIL_OPTION_APPLYLOGDB                  "applylogdb"

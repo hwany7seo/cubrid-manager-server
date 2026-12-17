@@ -41,6 +41,8 @@
 #include <sys/wait.h>
 #endif
 
+#include <json/json.h>
+
 #include "cm_config.h"
 #include "cm_cmd_util.h"
 #include "cm_cmd_exec.h"
@@ -65,6 +67,7 @@ static void *extract_db_stat (FILE *fp, const char *tdbname, T_CM_ERROR *err_buf
 static void assign_db_stat (T_CM_DB_PROC_STAT *db_stat, char *db_name, T_CM_PROC_STAT *stat);
 static void cm_db_proc_stat_free (T_CM_DB_PROC_STAT *stat);
 static void *extract_db_exec_stat (FILE *fp, const char *dbname, T_CM_ERROR *err_buf);
+static void *extract_db_exec_stat_json (FILE *fp, const char *dbname, T_CM_ERROR *err_buf);
 static uint64_t *get_statdump_member_ptr (T_CM_DB_EXEC_STAT *stat, const char *prop_name);
 static void *cms_get_command_result (const char *argv[], EXTRACT_FUNC func, const char *func_arg1,
 				     T_CM_ERROR *err_buf);
@@ -384,12 +387,15 @@ cms_get_db_exec_stat (const char *db_name, T_CM_DB_EXEC_STAT *exec_stat, T_CM_ER
   T_CM_DB_EXEC_STAT *p = NULL;
   char cmd_name[PATH_MAX];
 
-  /* cubrid statdump dbname */
+  bool use_json = util_json_supported (UTIL_OPTION_STATDUMP);
+
+  /* cubrid statdump [--json] dbname */
   const char *argv[] =
   {
     cmd_name,
     "statdump",
-    db_name,
+    (use_json ? UTIL_JSON_OPTION : db_name),
+    (use_json ? db_name : NULL),
     NULL,
   };
 
@@ -401,7 +407,8 @@ cms_get_db_exec_stat (const char *db_name, T_CM_DB_EXEC_STAT *exec_stat, T_CM_ER
     }
 
   cubrid_cmd_name (cmd_name);
-  p = (T_CM_DB_EXEC_STAT *) cms_get_command_result (argv, extract_db_exec_stat, db_name, err_buf);
+  p = (T_CM_DB_EXEC_STAT *) cms_get_command_result (argv, (use_json ? extract_db_exec_stat_json : extract_db_exec_stat),
+      db_name, err_buf);
   if (p != NULL)
     {
       *exec_stat = *p;
@@ -820,6 +827,61 @@ get_statdump_member_ptr (T_CM_DB_EXEC_STAT *stat, const char *prop_name)
 	}
     }
   return NULL;
+}
+
+/*
+ * extract_db_exec_stat_json () - EXTRACT_FUNC for cms_get_db_exec_stat ():
+ * takes `cubrid statdump --json` output, a statistic name and its value as a
+ * string, through the statdump_offset [] table above.
+ *
+ * A ratio ("99.50") is taken as its integer part, as extract_db_exec_stat ()
+ * takes it from the text output.
+ */
+static void *
+extract_db_exec_stat_json (FILE *fp, const char *dbname, T_CM_ERROR *err_buf)
+{
+  T_CM_DB_EXEC_STAT *stat;
+  std::string content;
+  char buf[4096];
+  size_t n;
+  Json::Value root;
+
+  while ((n = fread (buf, 1, sizeof (buf), fp)) > 0)
+    {
+      content.append (buf, n);
+    }
+
+  if (parse_util_json (content, UTIL_OPTION_STATDUMP, root, err_buf->err_msg, sizeof (err_buf->err_msg)) != 0)
+    {
+      err_buf->err_code = CM_ERR_SYSTEM_CALL;
+      return NULL;
+    }
+
+  stat = (T_CM_DB_EXEC_STAT *) calloc (1, sizeof (*stat));
+  if (stat == NULL)
+    {
+      cms_set_error_oom (err_buf);
+      return NULL;
+    }
+
+  if (root.isMember ("stats") && root["stats"].isArray () && root["stats"].size () > 0
+      && root["stats"][0u].isObject ())
+    {
+      const Json::Value &stats = root["stats"][0u];
+      Json::Value::Members names = stats.getMemberNames ();
+
+      for (size_t i = 0; i < names.size (); i++)
+	{
+	  uint64_t *member_ptr = get_statdump_member_ptr (stat, names[i].c_str ());
+
+	  if (member_ptr != NULL && stats[names[i]].isString ())
+	    {
+	      *member_ptr = strtoull (stats[names[i]].asString ().c_str (), NULL, 10);
+	    }
+	}
+    }
+
+  return stat;
 }
 
 /*

@@ -25,6 +25,8 @@
 
 #include <time.h>
 
+#include <string>
+
 #include "cm_dep.h"
 #include "cm_stat.h"
 
@@ -36,6 +38,12 @@
 
 #define cmd_servstat_result_free(RESULT)        cmd_result_free(RESULT)
 #define cmd_csql_result_free(RESULT)            cmd_result_free(RESULT)
+
+/* jsoncpp is not on the include path of every target that includes this header (e.g. cm_admin) */
+namespace Json
+{
+  class Value;
+}
 
 #define ERR_MSG_SIZE    1024
 #define COLUMN_VALUE_MAX_SIZE 32
@@ -207,6 +215,7 @@ class SpaceDbResultNewFormat : public GeneralSpacedbResult
     bool get_last_volume_name (const char *type, char *buf, size_t buf_size);
     void auto_add_volume (autoaddvoldb_node *current, int db_mode, char *dbname);
     void read_spacedb_output (FILE *fp);
+    void read_spacedb_json (const Json::Value &root);
     void create_result (nvplist *res);
 
     DatabaseSpaceDescription databaseSpaceDescriptions[DATABASE_DESCRIPTION_NUM_LINES];
@@ -276,6 +285,26 @@ char *cubrid_cmd_name (char *buf);
 int read_error_file (const char *err_file, char *err_buf, int err_buf_size);
 int read_error_file2 (char *err_file, char *err_buf, int err_buf_size, int *err_code);
 int read_csql_error_file (char *err_file, char *err_buf, int err_buf_size);
+
+/*
+ * JSON output of the engine utilities (hidden option --json of cub_admin)
+ *
+ * find_util_json_support () asks cub_admin, once at startup, which utilities take --json
+ * (cub_admin --json-utilities); an engine without it answers with its usage, and none does.
+ * util_json_supported () then tells whether a task can run the utility with --json and read
+ * its result with read_util_json_file () instead of parsing the text output.
+ * Setting the environment variable CMS_UTIL_JSON to "off" turns it off: every task parses
+ * the text output, as with an engine without --json.
+ */
+#define UTIL_JSON_OPTION            "--json"
+#define UTIL_JSON_FORMAT_VERSION    "1"
+
+void find_util_json_support (void);
+bool util_json_supported (const char *utility);
+int read_util_json_file (const char *path, const char *utility, Json::Value &root, char *err_buf,
+			 int err_buf_size);
+int parse_util_json (const std::string &content, const char *utility, Json::Value &root, char *err_buf,
+		     int err_buf_size);
 
 /*
  * opcodes understood by cub_jobsa. These must stay numerically identical to

@@ -34,7 +34,12 @@
 #include <unistd.h>
 #endif
 
+#include <set>
+#include <string>
+
 #include "cm_config.h"
+#include <json/json.h>
+
 #include "cm_cmd_exec.h"
 #include "cm_server_util.h"
 #include "cm_stat.h"
@@ -51,6 +56,8 @@
 static T_CMD_RESULT *new_cmd_result (void);
 static const char *get_cubrid_mode_opt (T_CUBRID_MODE mode);
 static void read_spacedb_output (GeneralSpacedbResult *res, char *out_file);
+static int json_member_int (const Json::Value &object, const char *key);
+static std::string json_member_string (const Json::Value &object, const char *key);
 
 static int read_start_server_output (char *stdout_log_file,
 				     char *stderr_log_file,
@@ -282,6 +289,183 @@ void find_and_parse_cub_admin_version (int &major_version, int &minor_version, c
   unlink (tmpfile);
 }
 
+/* the utilities this engine's cub_admin takes --json for; set once by find_util_json_support () at startup */
+static std::set<std::string> util_json_utilities;
+
+/*
+ * find_util_json_support () - ask cub_admin which utilities take --json
+ *
+ * Note: called once at startup, before the threads that serve requests, so
+ *       util_json_utilities is only read afterwards. An engine without --json
+ *       fails "cub_admin --json-utilities" with its usage, and no utility is
+ *       taken as supporting it.
+ */
+void
+find_util_json_support (void)
+{
+  const char *argv[3];
+  char cmd_name[PATH_MAX];
+  char out_file[PATH_MAX], err_file[PATH_MAX];
+  char err_message[ERR_MSG_SIZE];
+  const char *env;
+  int exit_code = 0;
+  Json::Value root;
+
+  util_json_utilities.clear ();
+
+  env = getenv ("CMS_UTIL_JSON");
+  if (env != NULL && strcasecmp (env, "off") == 0)
+    {
+      LOG_INFO ("JSON output of the engine utilities is turned off by CMS_UTIL_JSON=off.");
+      return;
+    }
+
+  snprintf (cmd_name, sizeof (cmd_name), "%s/%s%s", sco.szCubrid, CUBRID_DIR_BIN, UTIL_ADMIN_NAME);
+  if (gen_tempfile_path (out_file, sco.dbmt_tmp_dir, "cub_admin_json", 0, PATH_MAX) < 0
+      || gen_tempfile_path (err_file, sco.dbmt_tmp_dir, "cub_admin_json_err", 0, PATH_MAX) < 0)
+    {
+      LOG_ERROR ("Unable to find the utilities that write JSON due to a system error. Every utility output is parsed.");
+      return;
+    }
+
+  argv[0] = cmd_name;
+  argv[1] = "--json-utilities";
+  argv[2] = NULL;
+
+  if (run_child_env (argv, RUN_FOREGROUND, NULL, out_file, err_file, &exit_code) < 0
+      || !ut_child_exited_ok (exit_code))
+    {
+      LOG_INFO ("The engine utilities do not write JSON. Every utility output is parsed.");
+    }
+  else if (read_util_json_file (out_file, "cub_admin", root, err_message, sizeof (err_message)) != 0
+	   || !root.isMember ("utilities") || !root["utilities"].isArray ())
+    {
+      LOG_ERROR ("Unable to read the utilities that write JSON (%s). Every utility output is parsed.", err_message);
+    }
+  else
+    {
+      std::string names;
+      const Json::Value &utilities = root["utilities"];
+
+      for (Json::Value::ArrayIndex i = 0; i < utilities.size (); i++)
+	{
+	  if (utilities[i].isString ())
+	    {
+	      util_json_utilities.insert (utilities[i].asString ());
+	      names += (names.empty () ? "" : ", ") + utilities[i].asString ();
+	    }
+	}
+      LOG_INFO ("The engine utilities that write JSON: %s", names.c_str ());
+    }
+
+  unlink (out_file);
+  unlink (err_file);
+}
+
+/*
+ * util_json_supported () - can the utility be run with --json?
+ *   return: true if find_util_json_support () found it
+ *   utility (in): the utility name, e.g. UTIL_OPTION_SPACEDB
+ */
+bool
+util_json_supported (const char *utility)
+{
+  return util_json_utilities.find (utility) != util_json_utilities.end ();
+}
+
+/*
+ * read_util_json_file () - read the JSON a utility wrote with --json
+ *   return: 0, or -1 with the reason in err_buf
+ *   path (in): the output file of the utility
+ *   utility (in): the utility that must have written it
+ *   root (out): the JSON object
+ *   err_buf (out), err_buf_size (in):
+ *
+ *   The utility writes one object on one line; its "format_version" must be
+ *   UTIL_JSON_FORMAT_VERSION and its "utility" the given one. Every scalar is a
+ *   string. A file of several lines (statdump --interval) is not read here.
+ */
+int
+read_util_json_file (const char *path, const char *utility, Json::Value &root, char *err_buf, int err_buf_size)
+{
+  FILE *fp;
+  std::string content;
+  char buf[4096];
+  size_t n;
+
+  fp = fopen (path, "r");
+  if (fp == NULL)
+    {
+      snprintf (err_buf, err_buf_size, "cannot open the output of %s", utility);
+      return -1;
+    }
+  while ((n = fread (buf, 1, sizeof (buf), fp)) > 0)
+    {
+      content.append (buf, n);
+    }
+  fclose (fp);
+
+  return parse_util_json (content, utility, root, err_buf, err_buf_size);
+}
+
+/*
+ * parse_util_json () - parse the JSON a utility wrote with --json
+ *   return: 0, or -1 with the reason in err_buf
+ *   content (in): the output of the utility
+ *   utility (in), root (out), err_buf (out), err_buf_size (in): as read_util_json_file ()
+ */
+int
+parse_util_json (const std::string &content, const char *utility, Json::Value &root, char *err_buf,
+		 int err_buf_size)
+{
+  Json::Reader reader;
+
+  if (!reader.parse (content, root, false) || !root.isObject ())
+    {
+      snprintf (err_buf, err_buf_size, "cannot parse the JSON output of %s", utility);
+      return -1;
+    }
+
+  if (json_member_string (root, "format_version") != UTIL_JSON_FORMAT_VERSION)
+    {
+      snprintf (err_buf, err_buf_size, "unknown JSON format version '%s' of %s",
+		json_member_string (root, "format_version").c_str (), utility);
+      return -1;
+    }
+
+  if (json_member_string (root, "utility") != utility)
+    {
+      snprintf (err_buf, err_buf_size, "the JSON output is of '%s', not of %s",
+		json_member_string (root, "utility").c_str (), utility);
+      return -1;
+    }
+
+  return 0;
+}
+
+/*
+ * json_member_string () - a string member of an object; "" if it is missing or not a string
+ */
+static std::string
+json_member_string (const Json::Value &object, const char *key)
+{
+  if (!object.isObject () || !object.isMember (key) || !object[key].isString ())
+    {
+      return "";
+    }
+
+  return object[key].asString ();
+}
+
+/*
+ * json_member_int () - a member of an object, a number written as a string; 0 if it is missing
+ */
+static int
+json_member_int (const Json::Value &object, const char *key)
+{
+  return atoi (json_member_string (object, key).c_str ());
+}
+
 GeneralSpacedbResult *
 cmd_spacedb (const char *dbname, T_CUBRID_MODE mode)
 {
@@ -290,8 +474,9 @@ cmd_spacedb (const char *dbname, T_CUBRID_MODE mode)
   char cubrid_err_file[PATH_MAX];
   char cmd_name[CUBRID_CMD_NAME_LEN];
   char err_message[ERR_MSG_SIZE];
-  const char *argv[10];
+  const char *argv[12];
   int argc = 0;
+  bool use_json = false;
   cubrid_err_file[0] = '\0';
 
   /*
@@ -307,6 +492,7 @@ cmd_spacedb (const char *dbname, T_CUBRID_MODE mode)
   else
     {
       res = new SpaceDbResultNewFormat();
+      use_json = util_json_supported (UTIL_OPTION_SPACEDB);
     }
 
   gen_tempfile_path (out_file, sco.dbmt_tmp_dir, "DBMT_util", TS_DB_SPACE_INFO, PATH_MAX);
@@ -320,13 +506,35 @@ cmd_spacedb (const char *dbname, T_CUBRID_MODE mode)
   argv[argc++] = out_file;
   argv[argc++] = dbname;
   argv[argc++] = "-p";
+  if (use_json)
+    {
+      argv[argc++] = UTIL_JSON_OPTION;
+    }
   argv[argc++] = NULL;
 
   gen_tempfile_path (cubrid_err_file, sco.dbmt_tmp_dir, "cmd_spacedb_err", TS_DB_SPACE_INFO, PATH_MAX);
   run_child_env (argv, RUN_FOREGROUND, NULL, NULL, cubrid_err_file, NULL);    /* spacedb */
   read_error_file (cubrid_err_file, err_message, ERR_MSG_SIZE);
   res->set_err_msg (err_message);
-  read_spacedb_output (res, out_file);
+  if (use_json)
+    {
+      Json::Value root;
+
+      /* with no result, the error file has told why; keep it */
+      if (access (out_file, F_OK) == 0
+	  && read_util_json_file (out_file, UTIL_OPTION_SPACEDB, root, err_message, ERR_MSG_SIZE) == 0)
+	{
+	  ((SpaceDbResultNewFormat *) res)->read_spacedb_json (root);
+	}
+      else if (!res->has_error ())
+	{
+	  res->set_err_msg (err_message);
+	}
+    }
+  else
+    {
+      read_spacedb_output (res, out_file);
+    }
   if (access (cubrid_err_file, F_OK) == 0)
     {
       unlink (cubrid_err_file);
@@ -1795,3 +2003,90 @@ spacedb_error:
   fclose (fp);
 }
 
+
+/*
+ * SpaceDbResultNewFormat::read_spacedb_json () - take the result of 'cubrid spacedb --json -p'
+ *   root (in): the JSON object spacedb wrote
+ *
+ *   It fills the same members read_spacedb_output () fills from the text
+ *   output: the three rows of "all" that are not the totals ("-"), every
+ *   volume, and the file types but the totals. The sizes are pages.
+ */
+void SpaceDbResultNewFormat::read_spacedb_json (const Json::Value &root)
+{
+  int index = 0;
+  struct stat statbuf;
+
+  set_page_size (json_member_int (root, "pagesize"));
+  set_log_page_size (json_member_int (root, "logpagesize"));
+
+  if (root.isMember ("all") && root["all"].isArray ())
+    {
+      const Json::Value &all = root["all"];
+
+      for (Json::Value::ArrayIndex i = 0; i < all.size () && index < DATABASE_DESCRIPTION_NUM_LINES; i++)
+	{
+	  DatabaseSpaceDescription &desc = databaseSpaceDescriptions[index];
+
+	  if (json_member_string (all[i], "type") == "-")
+	    {
+	      continue;
+	    }
+	  strcpy_limit (desc.type, json_member_string (all[i], "type").c_str (), sizeof (desc.type));
+	  strcpy_limit (desc.purpose, json_member_string (all[i], "purpose").c_str (), sizeof (desc.purpose));
+	  desc.volume_count = json_member_int (all[i], "volume_count");
+	  desc.used_size = json_member_int (all[i], "used_pages");
+	  desc.free_size = json_member_int (all[i], "free_pages");
+	  desc.total_size = json_member_int (all[i], "total_pages");
+	  index++;
+	}
+    }
+
+  if (root.isMember ("volumes") && root["volumes"].isArray ())
+    {
+      const Json::Value &vols = root["volumes"];
+
+      for (Json::Value::ArrayIndex i = 0; i < vols.size (); i++)
+	{
+	  SpaceDbVolumeInfoNewFormat volume;
+
+	  memset (&volume, 0, sizeof (volume));
+	  volume.volid = json_member_int (vols[i], "volid");
+	  strcpy_limit (volume.type, json_member_string (vols[i], "type").c_str (), sizeof (volume.type));
+	  strcpy_limit (volume.purpose, json_member_string (vols[i], "purpose").c_str (), sizeof (volume.purpose));
+	  volume.used_size = json_member_int (vols[i], "used_pages");
+	  volume.free_size = json_member_int (vols[i], "free_pages");
+	  volume.total_size = json_member_int (vols[i], "total_pages");
+	  strcpy_limit (volume.volume_name, json_member_string (vols[i], "volume_name").c_str (),
+			sizeof (volume.volume_name));
+	  if (stat (volume.volume_name, &statbuf) == 0)
+	    {
+	      volume.date = statbuf.st_mtime;
+	    }
+	  volumes.push_back (volume);
+	}
+    }
+
+  if (root.isMember ("files") && root["files"].isArray ())
+    {
+      const Json::Value &files = root["files"];
+
+      for (Json::Value::ArrayIndex i = 0; i < files.size (); i++)
+	{
+	  FileSpaceDescription file_desc;
+
+	  if (json_member_string (files[i], "data_type") == "-")
+	    {
+	      continue;
+	    }
+	  strcpy_limit (file_desc.data_type, json_member_string (files[i], "data_type").c_str (),
+			sizeof (file_desc.data_type));
+	  file_desc.file_count = json_member_int (files[i], "file_count");
+	  file_desc.used_size = json_member_int (files[i], "used_pages");
+	  file_desc.file_table_size = json_member_int (files[i], "file_table_pages");
+	  file_desc.reserved_size = json_member_int (files[i], "reserved_pages");
+	  file_desc.total_size = json_member_int (files[i], "total_pages");
+	  fileSpaceDescriptions.push_back (file_desc);
+	}
+    }
+}
