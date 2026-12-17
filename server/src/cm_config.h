@@ -629,6 +629,16 @@ typedef struct
   char szErrorLog[PATH_MAX];
   int iMaxLogFileSize;
   int iMaxLogFiles;
+  int iMetricsEnable;		/* cms_metrics: serve GET /metrics (YES/NO) */
+  int iMetricsInterval;		/* cms_metrics_interval (seconds) */
+  int iMetricsSpaceInterval;	/* cms_metrics_space_interval (seconds) */
+  int iMetricsAuth;		/* cms_metrics_auth: TRUE for BASIC, FALSE for NONE */
+  int iMetricsLockEvents;	/* cms_metrics_lock_events (YES/NO) */
+  int iMetricsLockEventLabels;	/* cms_metrics_lock_event_labels: METRICS_LOCK_LABEL_* bits */
+  int iMetricsTransactions;	/* cms_metrics_transactions (YES/NO) */
+  int iMetricsLongTransactionTime;	/* cms_metrics_long_transaction_time (seconds) */
+  int iMetricsPlandump;		/* cms_metrics_plandump (YES/NO) */
+  int iMetricsPlandumpInterval;	/* cms_metrics_plandump_interval (seconds) */
 } sys_config;
 
 void sys_config_init (void);
