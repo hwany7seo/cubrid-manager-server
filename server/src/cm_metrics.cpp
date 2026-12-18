@@ -1629,6 +1629,25 @@ cas_status_label (const string &s)
   return r;
 }
 
+/*
+ * cubrid_cas_status value of a status label: a number, not a label, so that a
+ * CAS keeps one series while its status changes.
+ */
+static int
+cas_status_code (const string &label)
+{
+  static const char *codes[] = { "IDLE", "BUSY", "CLIENT_WAIT", "CLOSE_WAIT", "RESTART" };
+
+  for (size_t i = 0; i < sizeof (codes) / sizeof (codes[0]); i++)
+    {
+      if (label == codes[i])
+	{
+	  return (int) i + 1;
+	}
+    }
+  return 0;
+}
+
 #if !defined (WINDOWS)
 /*
  * CPU usage of a process in percent of one CPU since the previous cycle,
@@ -1852,8 +1871,9 @@ collect_brokers_of (prom_writer &w)
 	    {
 	      continue;        /* counted in cubrid_broker_cas_by_status only */
 	    }
-	  w.add ("cubrid_cas_status", "gauge", "Status of the CAS (1 for its current status).",
-		 L ("broker", name, "cas", id, "status", st_label), 1);
+	  w.add ("cubrid_cas_status", "gauge",
+		 "Status of the CAS: 1 IDLE, 2 BUSY, 3 CLIENT_WAIT, 4 CLOSE_WAIT, 5 RESTART, 0 other.", cl,
+		 cas_status_code (st_label));
 	  w.add ("cubrid_cas_transactions_total", "counter", "Transactions processed by the CAS.", cl,
 		 json_num (c["as_num_tran"]));
 	  w.add ("cubrid_cas_queries_total", "counter", "Queries processed by the CAS.", cl, json_num (c["as_num_query"]));

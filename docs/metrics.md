@@ -135,6 +135,7 @@ groups:
 | Tables in deadlocks (1 h) | `topk(10, increase(cubrid_event_deadlocks_by_table_total[1h]))` |
 | Volume usage | `cubrid_dbspace_volume_used_bytes / cubrid_dbspace_volume_total_bytes` |
 | Busy CAS | `sum by (broker) (cubrid_broker_cas_by_status{status!="IDLE"})` |
+| CAS that are BUSY | `cubrid_cas_status == 2` |
 | Broker errors / s | `rate(cubrid_broker_error_queries_total[1m])` |
 | Any statdump item | `rate(cubrid_statdump{stat="num_file_creates"}[1m])` |
 
@@ -478,7 +479,7 @@ Not exported with `cms_metrics_cas=NO`.
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
-| `cubrid_cas_status` | gauge | broker, cas, status | Status of the CAS (1 for its current status). |
+| `cubrid_cas_status` | gauge | broker, cas | Status of the CAS: 1 IDLE, 2 BUSY, 3 CLIENT_WAIT, 4 CLOSE_WAIT, 5 RESTART, 0 other. |
 | `cubrid_cas_transactions_total` | counter | broker, cas | Transactions processed by the CAS. |
 | `cubrid_cas_queries_total` | counter | broker, cas | Queries processed by the CAS. |
 | `cubrid_cas_error_queries_total` | counter | broker, cas | Queries of the CAS that failed. |

@@ -125,6 +125,7 @@ groups:
 | 데드락이 난 테이블 (1시간) | `topk(10, increase(cubrid_event_deadlocks_by_table_total[1h]))` |
 | 볼륨 사용률 | `cubrid_dbspace_volume_used_bytes / cubrid_dbspace_volume_total_bytes` |
 | 사용 중인 CAS | `sum by (broker) (cubrid_broker_cas_by_status{status!="IDLE"})` |
+| BUSY인 CAS | `cubrid_cas_status == 2` |
 | 초당 브로커 오류 | `rate(cubrid_broker_error_queries_total[1m])` |
 | statdump 임의 항목 | `rate(cubrid_statdump{stat="num_file_creates"}[1m])` |
 
@@ -440,7 +441,7 @@ wait:
 
 | 메트릭 | 타입 | 라벨 | 설명 |
 |---|---|---|---|
-| `cubrid_cas_status` | gauge | broker, cas, status | CAS의 상태 (현재 상태에 1). |
+| `cubrid_cas_status` | gauge | broker, cas | CAS의 상태: 1 IDLE, 2 BUSY, 3 CLIENT_WAIT, 4 CLOSE_WAIT, 5 RESTART, 0 그 밖. |
 | `cubrid_cas_transactions_total` | counter | broker, cas | CAS가 처리한 트랜잭션 수. |
 | `cubrid_cas_queries_total` | counter | broker, cas | CAS가 처리한 쿼리 수. |
 | `cubrid_cas_error_queries_total` | counter | broker, cas | CAS에서 실패한 쿼리 수. |
