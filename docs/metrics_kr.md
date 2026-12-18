@@ -89,6 +89,22 @@ scrape_configs:
       - targets: ["db-host:8001"]
 ```
 
+멈춘 수집([알려진 제약](#알려진-제약) 참고)의 스냅샷은 현재 값으로 내보내지 않습니다. 이 상황과 스크랩 실패에 경보를 겁니다.
+
+```yaml
+groups:
+  - name: cubrid_cms
+    rules:
+      - alert: CubridMetricsStale
+        expr: cubrid_cms_metrics_snapshot_stale == 1
+        for: 1m
+        annotations:
+          summary: "cub_manager /metrics collection is stuck"
+      - alert: CubridCmsDown
+        expr: up{job="cubrid_cms"} == 0
+        for: 1m
+```
+
 ## 쿼리 예
 
 | 내용 | PromQL |
@@ -196,7 +212,9 @@ wait:
 * **데이터베이스당 연결 하나.** 그 statdump는 해당 데이터베이스의 클라이언트입니다(다른 `cubrid statdump -i`와 같음).
   또 매 주기 데이터베이스마다 짧은 `cubrid statdump`를 한 번 더 실행합니다.
 * **유틸리티에 타임아웃 없음.** task는 `/cm_api`에서와 마찬가지로 CUBRID 유틸리티를 실행하고 끝날 때까지 기다립니다.
-  유틸리티가 멈추면 수집도 멈춥니다(그러면 스냅샷이 오래되어 `cubrid_cms_metrics_snapshot_age_seconds`가 커짐).
+  유틸리티가(서버가 멈추면 유틸리티도) 멈추면 수집도 멈춥니다. 스냅샷이 3 × `cms_metrics_interval`(최소 60초)보다 오래되면
+  `/metrics`는 `cubrid_cms_*` 메트릭만 내보내고, `cubrid_cms_metrics_snapshot_stale 1`과 멈춘 수집기를 알려 주는
+  `cubrid_cms_metrics_collector_running_seconds{collector}`를 냅니다. 오래된 값이 현재 값처럼 보이지 않게 하기 위해서입니다.
 * **로그 볼륨**은 크기만 보고합니다(`cubrid_dbspace_log_volume_bytes`). `spacedb`가 로그 볼륨의 사용량·여유 공간을 주지 않습니다.
 * **플랫폼.** 호스트, 데이터베이스 프로세스, statdump 수집기는 Linux 전용입니다. 다른 플랫폼에서는 데이터베이스 목록,
   볼륨, 브로커만 수집합니다.
@@ -219,6 +237,8 @@ wait:
 | `cubrid_cms_metrics_interval_seconds` | gauge | - | cms_metrics_interval 값. |
 | `cubrid_cms_metrics_snapshot_ready` | gauge | - | 시작 후 수집을 한 번이라도 마쳤는지. |
 | `cubrid_cms_metrics_snapshot_age_seconds` | gauge | - | 제공 중인 스냅샷의 나이. |
+| `cubrid_cms_metrics_snapshot_stale` | gauge | - | 스냅샷이 너무 오래되어(수집이 멈춤) 내보내지 않는지. 이때는 cubrid_cms_* 메트릭만 나감. |
+| `cubrid_cms_metrics_collector_running_seconds` | gauge | collector | 수집 스레드가 실행 중인 수집기가 돌고 있는 시간 (실행 중일 때만). |
 | `cubrid_cms_metrics_last_collect_timestamp_seconds` | gauge | - | 스냅샷을 만든 시각 (unix 시간). |
 | `cubrid_cms_metrics_collector_duration_seconds` | gauge | collector | 수집기의 마지막 실행에 걸린 시간. |
 | `cubrid_cms_metrics_collector_success` | gauge | collector | 수집기의 마지막 실행이 성공했는지. |

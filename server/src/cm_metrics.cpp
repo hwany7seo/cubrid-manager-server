@@ -86,6 +86,10 @@ using namespace std;
 
 #define METRICS_CONTENT_TYPE "text/plain; version=0.0.4; charset=utf-8"
 
+/* a snapshot older than this many cms_metrics_interval (and at least the seconds) is stale */
+#define METRICS_STALE_CYCLES        3
+#define METRICS_STALE_MIN_SECONDS   60
+
 /* ------------------------------------------------------------------------- */
 /* Prometheus text format writer                                              */
 /* ------------------------------------------------------------------------- */
@@ -288,6 +292,8 @@ static double g_space_time = 0;
 static string g_plandump_cache;          /* output of the last plandump collection */
 static string g_version_cache;           /* output of the last version collection */
 static double g_plandump_time = 0;
+static string g_running_collector;       /* collector the thread is in, under g_snapshot_mutex */
+static double g_running_since = 0;
 
 /* ------------------------------------------------------------------------- */
 /* helpers                                                                    */
@@ -2187,6 +2193,10 @@ timed (const char *name, F f)
   double t0 = now_seconds ();
   bool ok = false;
 
+  MUTEX_LOCK (g_snapshot_mutex);
+  g_running_collector = name;
+  g_running_since = t0;
+  MUTEX_UNLOCK (g_snapshot_mutex);
   try
     {
       ok = f ();
@@ -2199,6 +2209,9 @@ timed (const char *name, F f)
     {
       LOG_ERROR ("metrics: collector %s threw", name);
     }
+  MUTEX_LOCK (g_snapshot_mutex);
+  g_running_collector.clear ();
+  MUTEX_UNLOCK (g_snapshot_mutex);
   collector_stat &s = g_collector_stats[name];
   s.duration = now_seconds () - t0;
   s.success = ok ? 1 : 0;
@@ -2433,8 +2446,9 @@ cub_metrics_request_handler (struct evhttp_request *req, void *arg)
   enum evhttp_cmd_type cmd = evhttp_request_get_command (req);
   struct evbuffer *evb;
   string body;
-  double snap_time, now;
+  double snap_time, now, running_since;
   long long scrapes, auth_failures;
+  string running;
 
   if (cmd != EVHTTP_REQ_GET && cmd != EVHTTP_REQ_HEAD)
     {
@@ -2459,6 +2473,8 @@ cub_metrics_request_handler (struct evhttp_request *req, void *arg)
   snap_time = g_snapshot_time;
   scrapes = ++g_scrapes;
   auth_failures = g_auth_failures;
+  running = g_running_collector;
+  running_since = g_running_since;
   MUTEX_UNLOCK (g_snapshot_mutex);
 
   now = now_seconds ();
@@ -2478,11 +2494,37 @@ cub_metrics_request_handler (struct evhttp_request *req, void *arg)
   w.add ("cubrid_cms_metrics_interval_seconds", "gauge", "cms_metrics_interval.", sco.iMetricsInterval);
   w.add ("cubrid_cms_metrics_snapshot_ready", "gauge", "Whether a collection has completed since the start.",
 	 snap_time > 0 ? 1 : 0);
+  /*
+   * A utility the tasks run has no timeout: when a server hangs, the collector
+   * thread waits with it. A snapshot older than METRICS_STALE_CYCLES intervals
+   * is then not served as current values: only the cubrid_cms_* metrics go out,
+   * with cubrid_cms_metrics_snapshot_stale 1 and the collector that is stuck.
+   */
+  double stale_after = (double) sco.iMetricsInterval * METRICS_STALE_CYCLES;
+  bool stale = false;
+  if (stale_after < METRICS_STALE_MIN_SECONDS)
+    {
+      stale_after = METRICS_STALE_MIN_SECONDS;
+    }
   if (snap_time > 0)
     {
+      stale = now - snap_time > stale_after;
       w.add ("cubrid_cms_metrics_snapshot_age_seconds", "gauge", "Age of the served snapshot.", now - snap_time);
       w.add ("cubrid_cms_metrics_last_collect_timestamp_seconds", "gauge", "When the snapshot was made, in unix time.",
 	     snap_time);
+      w.add ("cubrid_cms_metrics_snapshot_stale", "gauge",
+	     "Whether the snapshot is too old to serve (collection stuck); then only cubrid_cms_* metrics are served.",
+	     stale ? 1 : 0);
+    }
+  if (!running.empty ())
+    {
+      w.add ("cubrid_cms_metrics_collector_running_seconds", "gauge",
+	     "How long the collector the collection thread is in has been running.", L ("collector", running),
+	     now - running_since);
+    }
+  if (stale)
+    {
+      body.clear ();
     }
   body = w.render () + body;
 

@@ -97,6 +97,23 @@ scrape_configs:
       - targets: ["db-host:8001"]
 ```
 
+A collection that is stuck (see [Known limitations](#known-limitations)) is not served as
+current values. Alert on it, and on a target that cannot be scraped:
+
+```yaml
+groups:
+  - name: cubrid_cms
+    rules:
+      - alert: CubridMetricsStale
+        expr: cubrid_cms_metrics_snapshot_stale == 1
+        for: 1m
+        annotations:
+          summary: "cub_manager /metrics collection is stuck in {{ $labels.collector }}"
+      - alert: CubridCmsDown
+        expr: up{job="cubrid_cms"} == 0
+        for: 1m
+```
+
 ## Example queries
 
 | What | PromQL |
@@ -219,8 +236,11 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
 * **One connection per database.** That statdump is a client of its database (like any
   `cubrid statdump -i`), and each cycle runs one more short `cubrid statdump` per database.
 * **No timeout on the utilities.** The tasks run the CUBRID utilities and wait for them, as
-  they do for `/cm_api`; a utility that hangs stops the collection (the snapshot then ages,
-  `cubrid_cms_metrics_snapshot_age_seconds`).
+  they do for `/cm_api`; a utility that hangs (a server that hangs) stops the collection.
+  Once the snapshot is older than 3 × `cms_metrics_interval` (60 s at least), `/metrics`
+  serves only the `cubrid_cms_*` metrics, with `cubrid_cms_metrics_snapshot_stale 1` and
+  `cubrid_cms_metrics_collector_running_seconds{collector}` naming the collector that is stuck,
+  so that old values do not look current.
 * **Log volumes** are reported with their size only (`cubrid_dbspace_log_volume_bytes`):
   `spacedb` gives no used/free for them.
 * **Platform.** The host, database-process and statdump collectors are Linux-only; on
@@ -245,6 +265,8 @@ names them, e.g. `num_file_creates`) is exported as `cubrid_statdump{db, stat}` 
 | `cubrid_cms_metrics_interval_seconds` | gauge | - | cms_metrics_interval. |
 | `cubrid_cms_metrics_snapshot_ready` | gauge | - | Whether a collection has completed since the start. |
 | `cubrid_cms_metrics_snapshot_age_seconds` | gauge | - | Age of the served snapshot. |
+| `cubrid_cms_metrics_snapshot_stale` | gauge | - | Whether the snapshot is too old to serve (collection stuck); then only cubrid_cms_* metrics are served. |
+| `cubrid_cms_metrics_collector_running_seconds` | gauge | collector | How long the collector the collection thread is in has been running (only while one runs). |
 | `cubrid_cms_metrics_last_collect_timestamp_seconds` | gauge | - | When the snapshot was made, in unix time. |
 | `cubrid_cms_metrics_collector_duration_seconds` | gauge | collector | Time taken by the last run of the collector. |
 | `cubrid_cms_metrics_collector_success` | gauge | collector | Whether the last run of the collector succeeded. |
