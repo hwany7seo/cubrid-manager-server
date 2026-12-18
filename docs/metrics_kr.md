@@ -52,7 +52,9 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
   `lockevent` 수집기는 이 파일을 따라가며 지난 주기 이후 추가된 부분만 읽어 항목 수를 셉니다.
   [데드락과 잠금 타임아웃](#데드락과-잠금-타임아웃)을 참고하십시오.
 * **실패가 드러남.** 모든 수집기는 소요 시간과 성공 여부를 보고합니다. 그래서 출처가 고장 나면 스크랩이 빠지는 대신
-  `cubrid_cms_metrics_collector_success{collector="..."} 0`으로 나타납니다.
+  `cubrid_cms_metrics_collector_success{collector="..."} 0`으로 나타납니다. `cubrid server status`가 실패하면 `startinfo`는
+  활성 데이터베이스가 없다고 응답합니다. 등록된 데이터베이스가 있는데 `getdbprocstat`도 실패했거나 서버를 보았다면, database
+  수집기는 모든 데이터베이스를 down으로 내보내는 대신 마지막으로 성공한 활성 목록을 유지하고 실패로 보고합니다.
 
 ## 설정 (`conf/cm.conf`)
 

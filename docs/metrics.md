@@ -59,7 +59,10 @@ and nothing runs unless `cms_metrics=YES`.
   cycle, and counts the entries; see [Deadlocks and lock timeouts](#deadlocks-and-lock-timeouts).
 * **Failures are visible.** Every collector reports its duration and success, so a broken
   source shows up as `cubrid_cms_metrics_collector_success{collector="..."} 0` instead of
-  a missing scrape.
+  a missing scrape. A failed `cubrid server status` makes `startinfo` answer no active
+  database; when databases are registered and `getdbprocstat` failed too (or saw servers),
+  the database collector keeps the active list of its last good run and reports failure,
+  instead of showing every database down.
 
 ## Configuration (`conf/cm.conf`)
 

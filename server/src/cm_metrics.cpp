@@ -538,12 +538,16 @@ struct active_db
   string name;
 };
 
+/* active databases of the last collection that could tell them (see collect_databases) */
+static set<string> g_last_active;
+
 static bool
 collect_databases (prom_writer &w, vector<active_db> &actives)
 {
   Json::Value req, res;
   string errmsg;
   set<string> active_set;
+  bool ok = true;
 
   actives.clear ();
   if (!metrics_call_task ("startinfo", req, res, errmsg))
@@ -562,39 +566,74 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 	}
     }
 
-  int registered = 0;
+  vector<string> registered;
   if (res.isMember ("dblist") && res["dblist"].size () > 0 && res["dblist"][0u].isMember ("dbs"))
     {
       Json::Value &d = res["dblist"][0u]["dbs"];
       for (unsigned int i = 0; i < d.size (); i++)
 	{
-	  string name = d[i]["dbname"].asString ();
-	  bool up = active_set.count (name) > 0;
-
-	  registered++;
-	  w.add ("cubrid_db_up", "gauge", "Whether the database server is running (1) or not (0).",
-		 L ("db", name), up ? 1 : 0);
-	  if (up && is_safe_name (name))
-	    {
-	      active_db adb;
-
-	      adb.name = name;
-	      actives.push_back (adb);
-#if defined (WINDOWS)
-	      w.add ("cubrid_db_ha_mode", "gauge", "Whether the database runs in HA mode (1) or not (0).",
-		     L ("db", name), 0);	/* no HA on Windows; on Linux from the ha collector */
-#endif
-	    }
+	  registered.push_back (d[i]["dbname"].asString ());
 	}
     }
-  w.add ("cubrid_databases", "gauge", "Number of databases by state.", L ("state", "registered"), registered);
+
+  /* server processes: the getdbprocstat task (also cubrid server status), its running servers */
+  Json::Value preq, pres;
+  string perr;
+  bool procstat_ok = metrics_call_task ("getdbprocstat", preq, pres, perr) && pres.isMember ("dbstat");
+  bool procstat_running = false;
+  if (procstat_ok)
+    {
+      const Json::Value &all = pres["dbstat"];
+      for (unsigned int i = 0; i < all.size (); i++)
+	{
+	  procstat_running = procstat_running || !all[i]["dbname"].asString ().empty ();
+	}
+    }
+
+  /*
+   * startinfo answers an empty active list when cubrid server status fails,
+   * as if every database were down. When the list is empty although databases
+   * are registered and getdbprocstat failed too, or saw servers, the list is
+   * not trusted: the last one is used and the collection counts as failed.
+   */
+  if (active_set.empty () && !registered.empty () && (!procstat_ok || procstat_running))
+    {
+      LOG_WARN ("metrics: no active database in startinfo, but getdbprocstat %s; keeping the last active list",
+		procstat_ok ? "saw servers" : "failed");
+      active_set = g_last_active;
+      ok = false;
+    }
+  else
+    {
+      g_last_active = active_set;
+    }
+
+  for (size_t i = 0; i < registered.size (); i++)
+    {
+      const string &name = registered[i];
+      bool up = active_set.count (name) > 0;
+
+      w.add ("cubrid_db_up", "gauge", "Whether the database server is running (1) or not (0).", L ("db", name),
+	     up ? 1 : 0);
+      if (up && is_safe_name (name))
+	{
+	  active_db adb;
+
+	  adb.name = name;
+	  actives.push_back (adb);
+#if defined (WINDOWS)
+	  w.add ("cubrid_db_ha_mode", "gauge", "Whether the database runs in HA mode (1) or not (0).", L ("db", name),
+		 0);	/* no HA on Windows; on Linux from the ha collector */
+#endif
+	}
+    }
+  w.add ("cubrid_databases", "gauge", "Number of databases by state.", L ("state", "registered"),
+	 (double) registered.size ());
   w.add ("cubrid_databases", "gauge", "Number of databases by state.", L ("state", "active"), (double) actives.size ());
 
 #if !defined (WINDOWS)
-  /* server processes: CPU and memory as the getdbprocstat task reports them (CPU in clock ticks on Linux) */
-  Json::Value preq, pres;
-  string perr;
-  if (metrics_call_task ("getdbprocstat", preq, pres, perr) && pres.isMember ("dbstat"))
+  /* CPU and memory of the server processes as getdbprocstat reports them (CPU in clock ticks on Linux) */
+  if (procstat_ok)
     {
       const Json::Value &all = pres["dbstat"];
       double tck = (double) sysconf (_SC_CLK_TCK);
@@ -622,7 +661,7 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 	}
     }
 #endif
-  return true;
+  return ok;
 }
 
 /* ------------------------------------------------------------------------- */
