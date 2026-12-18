@@ -2639,10 +2639,27 @@ cub_metrics_request_handler (struct evhttp_request *req, void *arg)
 
   if (sco.iMetricsAuth && !check_basic_auth (req))
     {
+      /* log the first failure, then at most one line a minute with the count */
+      static double last_log = 0;
+      static long long unlogged = 0;
+      double t = now_seconds ();
+      long long count = 0;
+
       MUTEX_LOCK (g_snapshot_mutex);
       g_auth_failures++;
+      unlogged++;
+      if (t - last_log >= 60)
+	{
+	  count = unlogged;
+	  unlogged = 0;
+	  last_log = t;
+	}
       MUTEX_UNLOCK (g_snapshot_mutex);
-      LOG_WARN ("metrics: unauthorized request from %s", req->remote_host ? req->remote_host : "-");
+      if (count > 0)
+	{
+	  LOG_WARN ("metrics: %lld unauthorized request(s), the last from %s", count,
+		    req->remote_host ? req->remote_host : "-");
+	}
       evhttp_add_header (out_headers, "WWW-Authenticate", "Basic realm=\"CUBRID Manager Server metrics\"");
       evhttp_send_reply (req, 401, "Unauthorized", NULL);
       return;

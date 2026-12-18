@@ -22,7 +22,13 @@
  */
 
 #include <string.h>
+#include <sys/stat.h>
 #include <exception>
+#include <mutex>
+#include <vector>
+#include <utility>
+
+#include <openssl/crypto.h>
 
 #include "cm_metrics_source.h"
 #include "cm_porting.h"
@@ -131,32 +137,87 @@ metrics_call_task (const char *task, Json::Value &req, Json::Value &res, string 
   return false;
 }
 
+/*
+ * The users of cm.pass, as read the last time: reread only when the file
+ * changes (its stat), so that a scrape does not take the cm.pass lock and
+ * read the file. The passwords stay encrypted as in the file.
+ */
+static std::mutex g_users_mutex;
+static vector<pair<string, string> > g_users;	/* user name, encrypted password */
+static struct stat g_users_stat;
+static bool g_users_loaded = false;
+
+static bool
+same_stat (const struct stat &a, const struct stat &b)
+{
+  return a.st_mtime == b.st_mtime && a.st_size == b.st_size && a.st_ino == b.st_ino && a.st_dev == b.st_dev;
+}
+
+static bool
+load_users (void)
+{
+  char path[PATH_MAX];
+  struct stat st;
+  T_DBMT_USER dbmt_user;
+  char errbuf[DBMT_ERROR_MSG_SIZE];
+
+  if (stat (conf_get_dbmt_file (FID_DBMT_CUBRID_PASS, path), &st) != 0)
+    {
+      return false;
+    }
+  if (g_users_loaded && same_stat (st, g_users_stat))
+    {
+      return true;
+    }
+  if (dbmt_user_read (&dbmt_user, errbuf) != ERR_NO_ERROR)
+    {
+      return false;
+    }
+  g_users.clear ();
+  for (int i = 0; i < dbmt_user.num_dbmt_user; i++)
+    {
+      g_users.push_back (make_pair (string (dbmt_user.user_info[i].user_name),
+				    string (dbmt_user.user_info[i].user_passwd)));
+    }
+  dbmt_user_free (&dbmt_user);
+  g_users_stat = st;
+  g_users_loaded = true;
+  return true;
+}
+
 bool
 metrics_check_user (const string &user, const string &pass)
 {
-  T_DBMT_USER dbmt_user;
-  char errbuf[DBMT_ERROR_MSG_SIZE];
   bool ok = false;
 
   if (user.empty () || pass.size () > PASSWD_LENGTH)
     {
       return false;
     }
-  if (dbmt_user_read (&dbmt_user, errbuf) != ERR_NO_ERROR)
+
+  std::lock_guard<std::mutex> lock (g_users_mutex);
+  if (!load_users ())
     {
       return false;
     }
-  for (int i = 0; i < dbmt_user.num_dbmt_user; i++)
+  for (size_t i = 0; i < g_users.size (); i++)
     {
-      if (strcmp (dbmt_user.user_info[i].user_name, user.c_str ()) == 0)
+      if (g_users[i].first == user)
 	{
+	  /* compare the whole buffers in constant time */
 	  char decrypted[PASSWD_LENGTH + 1];
-	  uDecrypt (PASSWD_LENGTH, dbmt_user.user_info[i].user_passwd, decrypted);
-	  ok = uStringEqual (pass.c_str (), decrypted) != 0;
+	  char given[PASSWD_LENGTH + 1];
 	  memset (decrypted, 0, sizeof (decrypted));
+	  memset (given, 0, sizeof (given));
+	  uDecrypt (PASSWD_LENGTH, g_users[i].second.c_str (), decrypted);
+	  size_t dlen = strnlen (decrypted, PASSWD_LENGTH);
+	  memset (decrypted + dlen, 0, sizeof (decrypted) - dlen);	/* what follows the password is padding */
+	  memcpy (given, pass.data (), pass.size ());
+	  ok = CRYPTO_memcmp (given, decrypted, sizeof (given)) == 0;
+	  OPENSSL_cleanse (decrypted, sizeof (decrypted));
+	  OPENSSL_cleanse (given, sizeof (given));
 	  break;
 	}
     }
-  dbmt_user_free (&dbmt_user);
   return ok;
 }
