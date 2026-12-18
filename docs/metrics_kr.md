@@ -417,7 +417,7 @@ wait:
 |---|---|---|---|
 | `cubrid_broker_service_up` | gauge | - | CUBRID 브로커 서비스가 실행 중인지. |
 | `cubrid_brokers` | gauge | - | 설정된 브로커 수. |
-| `cubrid_broker_info` | gauge | broker, type, status, access_mode | 브로커 정보 (항상 1). |
+| `cubrid_broker_info` | gauge | broker, type, access_mode | 브로커 정보 (항상 1). 상태는 `cubrid_broker_up`. 브로커가 꺼져 있는 동안 access_mode는 마지막으로 알던 값. |
 | `cubrid_broker_up` | gauge | broker | 브로커가 실행 중인지 (1) 아닌지 (0). |
 | `cubrid_broker_port` | gauge | broker | 브로커의 수신 포트. |
 | `cubrid_broker_cas` | gauge | broker | 브로커의 CAS 프로세스 수. |

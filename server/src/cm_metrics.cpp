@@ -1778,8 +1778,17 @@ collect_brokers_of (prom_writer &w)
       bool on = status != "OFF";
       label_list lb = L ("broker", name);
 
-      label_list info = L ("broker", name, "type", b["type"].asString (), "status", status);
-      info.push_back (make_pair (string ("access_mode"), on ? b["access_mode"].asString () : string ()));
+      /*
+       * no status label (cubrid_broker_up has it): a label that changes makes a
+       * new series. access_mode is known only while the broker runs; the last
+       * one known is kept while it is off.
+       */
+      static map<string, string> access_mode_of;
+      if (on)
+	{
+	  access_mode_of[name] = b["access_mode"].asString ();
+	}
+      label_list info = L ("broker", name, "type", b["type"].asString (), "access_mode", access_mode_of[name]);
       w.add ("cubrid_broker_info", "gauge", "Broker information (always 1).", info, 1);
       w.add ("cubrid_broker_up", "gauge", "Whether the broker is running (1) or not (0).", lb, on ? 1 : 0);
       if (!on)

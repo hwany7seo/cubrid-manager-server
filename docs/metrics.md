@@ -455,7 +455,7 @@ names them, e.g. `num_file_creates`) is exported as `cubrid_statdump{db, stat}` 
 |---|---|---|---|
 | `cubrid_broker_service_up` | gauge | - | Whether the CUBRID broker service is running. |
 | `cubrid_brokers` | gauge | - | Number of configured brokers. |
-| `cubrid_broker_info` | gauge | broker, type, status, access_mode | Broker information (always 1). |
+| `cubrid_broker_info` | gauge | broker, type, access_mode | Broker information (always 1). The state is `cubrid_broker_up`; access_mode is the last one known while the broker is off. |
 | `cubrid_broker_up` | gauge | broker | Whether the broker is running (1) or not (0). |
 | `cubrid_broker_port` | gauge | broker | Listening port of the broker. |
 | `cubrid_broker_cas` | gauge | broker | Number of CAS processes of the broker. |
