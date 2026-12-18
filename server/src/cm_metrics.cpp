@@ -44,6 +44,7 @@
 #include <errno.h>
 #include <time.h>
 #include <math.h>
+#include <stdarg.h>
 
 #include <string>
 #include <vector>
@@ -313,6 +314,41 @@ json_num (const Json::Value &v)
   return 0;
 }
 
+/*
+ * metrics_warn () / metrics_ok () - a failure that repeats every cycle is
+ * logged once, when it starts, and its end once, instead of a line a cycle.
+ * key names what failed ("statdump:demodb"). Collector thread only.
+ */
+static map<string, bool> g_failing;
+
+static void
+metrics_warn (const string &key, const char *fmt, ...)
+{
+  bool &failing = g_failing[key];
+  if (!failing)
+    {
+      char buf[1024];
+      va_list ap;
+
+      va_start (ap, fmt);
+      vsnprintf (buf, sizeof (buf), fmt, ap);
+      va_end (ap);
+      LOG_WARN ("metrics: %s (logged again only after it works)", buf);
+    }
+  failing = true;
+}
+
+static void
+metrics_ok (const string &key)
+{
+  map<string, bool>::iterator it = g_failing.find (key);
+  if (it != g_failing.end () && it->second)
+    {
+      LOG_INFO ("metrics: %s works again", key.c_str ());
+      it->second = false;
+    }
+}
+
 /* a database or broker name that is safe to pass to a CUBRID utility */
 static bool
 is_safe_name (const string &s)
@@ -552,9 +588,10 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
   actives.clear ();
   if (!metrics_call_task ("startinfo", req, res, errmsg))
     {
-      LOG_WARN ("metrics: startinfo failed: %s", errmsg.c_str ());
+      metrics_warn ("startinfo", "startinfo failed: %s", errmsg.c_str ());
       return false;
     }
+  metrics_ok ("startinfo");
 
   if (res.isMember ("activelist") && res["activelist"].size () > 0
       && res["activelist"][0u].isMember ("active"))
@@ -598,13 +635,15 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
    */
   if (active_set.empty () && !registered.empty () && (!procstat_ok || procstat_running))
     {
-      LOG_WARN ("metrics: no active database in startinfo, but getdbprocstat %s; keeping the last active list",
-		procstat_ok ? "saw servers" : "failed");
+      metrics_warn ("active database list",
+		    "no active database in startinfo, but getdbprocstat %s; keeping the last list",
+		    procstat_ok ? "saw servers" : "failed");
       active_set = g_last_active;
       ok = false;
     }
   else
     {
+      metrics_ok ("active database list");
       g_last_active = active_set;
     }
 
@@ -879,9 +918,13 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 	    }
 	  else
 	    {
-	      LOG_WARN ("metrics: cannot keep the statistics of %s on: %s", db.name.c_str (),
-			kres["note"].asString ().c_str ());
+	      metrics_warn ("start_statdump:" + db.name, "cannot keep the statistics of %s on: %s", db.name.c_str (),
+			    kres["note"].asString ().c_str ());
 	      sd.up = false;
+	    }
+	  if (sd.up)
+	    {
+	      metrics_ok ("start_statdump:" + db.name);
 	    }
 	  w.add ("cubrid_statdump_watcher_up", "gauge", "Whether the cubrid statdump that keeps the statistics on runs.",
 		 lb, sd.up ? 1 : 0);
@@ -892,11 +935,12 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
       req["dbname"] = db.name;
       if (!metrics_call_task ("statdump", req, res, errmsg))
 	{
-	  LOG_WARN ("metrics: statdump of %s failed: %s", db.name.c_str (), errmsg.c_str ());
+	  metrics_warn ("statdump:" + db.name, "statdump of %s failed: %s", db.name.c_str (), errmsg.c_str ());
 	  w.add ("cubrid_statdump_success", "gauge", "Whether the statdump of the database succeeded.", lb, 0);
 	  ok = false;
 	  continue;
 	}
+      metrics_ok ("statdump:" + db.name);
       w.add ("cubrid_statdump_success", "gauge", "Whether the statdump of the database succeeded.", lb, 1);
       if (sco.iMetricsStatdump == TRUE && sd.up && sd.started > 0)
 	{
@@ -1031,11 +1075,13 @@ collect_transactions (prom_writer &w, const vector<active_db> &actives)
       req["dbuser"] = "dba";	/* only read before CUBRID 11, where tranlist asks for a DBA user */
       if (!metrics_call_task ("gettransactioninfo", req, res, errmsg))
 	{
-	  LOG_WARN ("metrics: gettransactioninfo of %s failed: %s", db.name.c_str (), errmsg.c_str ());
+	  metrics_warn ("gettransactioninfo:" + db.name, "gettransactioninfo of %s failed: %s", db.name.c_str (),
+			errmsg.c_str ());
 	  w.add ("cubrid_tranlist_success", "gauge", "Whether the tranlist of the database succeeded.", lb, 0);
 	  ok = false;
 	  continue;
 	}
+      metrics_ok ("gettransactioninfo:" + db.name);
       w.add ("cubrid_tranlist_success", "gauge", "Whether the tranlist of the database succeeded.", lb, 1);
 
       static const Json::Value none (Json::arrayValue);
@@ -1147,11 +1193,12 @@ collect_plandump (prom_writer &w, const vector<active_db> &actives)
       req["dbname"] = db.name;
       if (!metrics_call_task ("plandump", req, res, errmsg))
 	{
-	  LOG_WARN ("metrics: plandump of %s failed: %s", db.name.c_str (), errmsg.c_str ());
+	  metrics_warn ("plandump:" + db.name, "plandump of %s failed: %s", db.name.c_str (), errmsg.c_str ());
 	  w.add ("cubrid_plandump_success", "gauge", "Whether the plandump of the database succeeded.", lb, 0);
 	  ok = false;
 	  continue;
 	}
+      metrics_ok ("plandump:" + db.name);
       w.add ("cubrid_plandump_success", "gauge", "Whether the plandump of the database succeeded.", lb, 1);
 
       static const Json::Value none (Json::arrayValue);
@@ -1231,9 +1278,10 @@ collect_version (prom_writer &w)
 
   if (!metrics_call_task ("getenv", req, res, errmsg))
     {
-      LOG_WARN ("metrics: getenv failed: %s", errmsg.c_str ());
+      metrics_warn ("getenv", "getenv failed: %s", errmsg.c_str ());
       return false;
     }
+  metrics_ok ("getenv");
 
   /* "CUBRID 11.5.0 (11.5.0.3144-a28b0c5) (...)": version 11.5.0, build 11.5.0.3144-a28b0c5 */
   string rel = res["CUBRIDVER"].asString ();
@@ -1297,10 +1345,12 @@ collect_applyinfo (prom_writer &w, const ha_copylog &c)
   req["dbname"] = c.db;
   if (!metrics_call_task ("gethaapplyinfo", req, res, errmsg))
     {
-      LOG_WARN ("metrics: applyinfo of %s from %s failed: %s", c.db.c_str (), c.peer.c_str (), errmsg.c_str ());
+      metrics_warn ("gethaapplyinfo:" + c.db + "@" + c.peer, "applyinfo of %s from %s failed: %s", c.db.c_str (),
+		    c.peer.c_str (), errmsg.c_str ());
       w.add ("cubrid_ha_applyinfo_success", "gauge", "Whether the last applyinfo of the copied log succeeded.", lb, 0);
       return false;
     }
+  metrics_ok ("gethaapplyinfo:" + c.db + "@" + c.peer);
   w.add ("cubrid_ha_applyinfo_success", "gauge", "Whether the last applyinfo of the copied log succeeded.", lb, 1);
 
   static const struct
@@ -1480,10 +1530,11 @@ collect_space (prom_writer &w, const vector<active_db> &actives)
       req["_DBNAME"] = db.name;
       if (!metrics_call_task ("dbspaceinfo", req, res, errmsg))
 	{
-	  LOG_WARN ("metrics: spacedb %s failed: %s", db.name.c_str (), errmsg.c_str ());
+	  metrics_warn ("dbspaceinfo:" + db.name, "spacedb %s failed: %s", db.name.c_str (), errmsg.c_str ());
 	  ok = false;
 	  continue;
 	}
+      metrics_ok ("dbspaceinfo:" + db.name);
 
       double pagesize = json_num (res["pagesize"]);
       double logpagesize = json_num (res["logpagesize"]);
@@ -1663,9 +1714,10 @@ collect_brokers (prom_writer &w)
 
   if (!metrics_call_task ("getbrokersinfo", req, res, errmsg))
     {
-      LOG_WARN ("metrics: getbrokersinfo failed: %s", errmsg.c_str ());
+      metrics_warn ("getbrokersinfo", "getbrokersinfo failed: %s", errmsg.c_str ());
       return false;
     }
+  metrics_ok ("getbrokersinfo");
   if (res["brokerstatus"].asString () != "ON")
     {
       /* the broker service is not running */
@@ -1697,6 +1749,7 @@ collect_brokers (prom_writer &w)
       sreq["bname"] = on_list;
       if (metrics_call_task ("getbrokerstatus", sreq, sres, errmsg))
 	{
+	  metrics_ok ("getbrokerstatus");
 	  if (sres.isMember ("broker"))
 	    {
 	      for (unsigned int i = 0; i < sres["broker"].size (); i++)
@@ -1711,7 +1764,7 @@ collect_brokers (prom_writer &w)
 	}
       else
 	{
-	  LOG_WARN ("metrics: getbrokerstatus failed: %s", errmsg.c_str ());
+	  metrics_warn ("getbrokerstatus", "getbrokerstatus failed: %s", errmsg.c_str ());
 	}
     }
 
@@ -2531,8 +2584,12 @@ metrics_collector_thread (void *arg)
       int wait = sco.iMetricsInterval - (int) spent;
       if (spent > sco.iMetricsInterval)
 	{
-	  LOG_WARN ("metrics: a collection took %.1f s, longer than cms_metrics_interval (%d s)", spent,
-		    sco.iMetricsInterval);
+	  metrics_warn ("collection time", "a collection took %.1f s, longer than cms_metrics_interval (%d s)", spent,
+			sco.iMetricsInterval);
+	}
+      else
+	{
+	  metrics_ok ("collection time");
 	}
       SLEEP_SEC (wait > 1 ? wait : 1);
     }
