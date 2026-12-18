@@ -325,7 +325,7 @@ wait:
 | `cubrid_statdump_page_fetches_total` | counter | db | 데이터 페이지 fetch 수 (논리 읽기). |
 | `cubrid_statdump_page_dirties_total` | counter | db | dirty가 된 데이터 페이지 수. |
 | `cubrid_statdump_page_io_total` | counter | db, op | 연산별 데이터 페이지 물리 I/O 수. |
-| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | 데이터 페이지 버퍼 적중률 (0..1). |
+| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | 직전 수집 이후 데이터 페이지 버퍼 적중률 (0..1): 그 구간의 (fetches - ioreads) / fetches. fetch가 없던 구간은 내보내지 않음. |
 | `cubrid_statdump_file_io_total` | counter | db, op | 연산별 파일 I/O 수. |
 | `cubrid_statdump_file_pages_total` | counter | db, op | 할당·해제된 파일 페이지 수. |
 | `cubrid_statdump_log_page_io_total` | counter | db, op | 연산별 로그 페이지 물리 I/O 수. |

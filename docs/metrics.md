@@ -355,7 +355,7 @@ names them, e.g. `num_file_creates`) is exported as `cubrid_statdump{db, stat}` 
 | `cubrid_statdump_page_fetches_total` | counter | db | Data page fetches (logical reads). |
 | `cubrid_statdump_page_dirties_total` | counter | db | Data pages dirtied. |
 | `cubrid_statdump_page_io_total` | counter | db, op | Data page physical I/O, by operation. |
-| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | Data page buffer hit ratio (0..1). |
+| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | Data page buffer hit ratio since the previous collection (0..1): (fetches - ioreads) / fetches of the interval; absent for an interval without fetches. |
 | `cubrid_statdump_file_io_total` | counter | db, op | File I/O, by operation. |
 | `cubrid_statdump_file_pages_total` | counter | db, op | File pages allocated or deallocated. |
 | `cubrid_statdump_log_page_io_total` | counter | db, op | Log page physical I/O, by operation. |

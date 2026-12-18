@@ -665,7 +665,6 @@ static const struct
   { "num_data_page_dirties", "cubrid_statdump_page_dirties_total", "counter", "Data pages dirtied.", NULL, NULL, 1 },
   { "num_data_page_ioreads", "cubrid_statdump_page_io_total", "counter", "Data page physical I/O, by operation.", "op", "read", 1 },
   { "num_data_page_iowrites", "cubrid_statdump_page_io_total", "counter", "Data page physical I/O, by operation.", "op", "write", 1 },
-  { "data_page_buffer_hit_ratio", "cubrid_statdump_page_buffer_hit_ratio", "gauge", "Data page buffer hit ratio (0..1).", NULL, NULL, 0.01 },
 
   { "num_file_ioreads", "cubrid_statdump_file_io_total", "counter", "File I/O, by operation.", "op", "read", 1 },
   { "num_file_iowrites", "cubrid_statdump_file_io_total", "counter", "File I/O, by operation.", "op", "write", 1 },
@@ -731,8 +730,11 @@ struct statdump_state
   long long restarts;
   double plan_lookups;	/* num_plan_cache_lookup / _hit of the previous collection, -1 when none */
   double plan_hits;
+  double page_fetches;	/* num_data_page_fetches / _ioreads of the previous collection, -1 when none */
+  double page_ioreads;
 
-  statdump_state () : pid (-1), started (0), up (false), restarts (0), plan_lookups (-1), plan_hits (-1) {}
+  statdump_state () : pid (-1), started (0), up (false), restarts (0), plan_lookups (-1), plan_hits (-1),
+    page_fetches (-1), page_ioreads (-1) {}
 };
 static map<string, statdump_state> g_statdump;
 
@@ -889,6 +891,29 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
        * (xcache_find_sha1 ()), so this is the hit ratio of plandump over the interval. Not
        * exported for an interval without lookups, nor after the counters went down (server restart).
        */
+      /*
+       * Data page buffer hit ratio since the previous collection, as the engine
+       * computes Data_page_buffer_hit_ratio ((fetches - ioreads) / fetches), but
+       * over the interval and not cut to an integer percent: the task reads the
+       * printed "99.87" as 99.
+       */
+      if (res.isMember ("num_data_page_fetches") && res.isMember ("num_data_page_ioreads"))
+	{
+	  double fetches = json_num (res["num_data_page_fetches"]);
+	  double ioreads = json_num (res["num_data_page_ioreads"]);
+	  double df = fetches - sd.page_fetches;
+	  double dr = ioreads - sd.page_ioreads;
+
+	  if (sd.page_fetches >= 0 && df > 0 && dr >= 0 && dr <= df)
+	    {
+	      w.add ("cubrid_statdump_page_buffer_hit_ratio", "gauge",
+		     "Data page buffer hit ratio since the previous collection (0..1): (fetches - ioreads) / fetches.",
+		     lb, (df - dr) / df);
+	    }
+	  sd.page_fetches = fetches;
+	  sd.page_ioreads = ioreads;
+	}
+
       if (res.isMember ("num_plan_cache_lookup") && res.isMember ("num_plan_cache_hit"))
 	{
 	  double lookups = json_num (res["num_plan_cache_lookup"]);
