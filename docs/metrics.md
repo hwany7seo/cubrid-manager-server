@@ -162,7 +162,8 @@ the interval is long) and exports, as plandump prints them, the hit ratios since
 started: `cubrid_plandump_xasl_cache_hit_ratio` (`Hits` / `Lookups`) and
 `cubrid_plandump_filter_cache_hit_ratio` (`Entry Hits` / `Lookups`). A ratio is absent while
 its cache has had no lookup (e.g. no filtered index used) or is disabled. Between runs the
-last values are served again.
+last values are served again, as for the volumes (`cms_metrics_space_interval`); both are
+collected again at once when a database in them is no longer active.
 
 Each run costs more than the four numbers it keeps: the server walks every cached plan to
 print it (with its SQL text), and cub_manager holds the whole output in memory while it

@@ -292,6 +292,8 @@ static string g_space_cache;             /* output of the last space collection 
 static double g_space_time = 0;
 static string g_plandump_cache;          /* output of the last plandump collection */
 static string g_version_cache;           /* output of the last version collection */
+static set<string> g_space_dbs;          /* databases in g_space_cache */
+static set<string> g_plandump_dbs;       /* databases in g_plandump_cache */
 static double g_plandump_time = 0;
 static string g_running_collector;       /* collector the thread is in, under g_snapshot_mutex */
 static double g_running_since = 0;
@@ -2510,13 +2512,34 @@ collect_once (void)
     }
 #endif
 
-  if (g_space_time == 0 || t0 - g_space_time >= sco.iMetricsSpaceInterval)
+  /*
+   * the volume and plandump outputs are kept between their runs: collect them
+   * again when a database in them is no longer active, so that a database
+   * that went down does not keep its last values
+   */
+  set<string> active_names;
+  for (size_t i = 0; i < actives.size (); i++)
+    {
+      active_names.insert (actives[i].name);
+    }
+  bool space_gone = false, plandump_gone = false;
+  for (set<string>::iterator it = g_space_dbs.begin (); it != g_space_dbs.end (); ++it)
+    {
+      space_gone = space_gone || active_names.count (*it) == 0;
+    }
+  for (set<string>::iterator it = g_plandump_dbs.begin (); it != g_plandump_dbs.end (); ++it)
+    {
+      plandump_gone = plandump_gone || active_names.count (*it) == 0;
+    }
+
+  if (g_space_time == 0 || t0 - g_space_time >= sco.iMetricsSpaceInterval || space_gone)
     {
       timed ("space", [&]()
       {
 	prom_writer sw;
 	bool ok = collect_space (sw, actives);
 	g_space_cache = sw.render ();
+	g_space_dbs = active_names;
 	return ok;
       });
       g_space_time = t0;
@@ -2533,13 +2556,14 @@ collect_once (void)
       });
     }
   if (sco.iMetricsPlandump == TRUE
-      && (g_plandump_time == 0 || t0 - g_plandump_time >= sco.iMetricsPlandumpInterval))
+      && (g_plandump_time == 0 || t0 - g_plandump_time >= sco.iMetricsPlandumpInterval || plandump_gone))
     {
       timed ("plandump", [&]()
       {
 	prom_writer pw;
 	bool ok = collect_plandump (pw, actives);
 	g_plandump_cache = pw.render ();
+	g_plandump_dbs = active_names;
 	return ok;
       });
       g_plandump_time = t0;

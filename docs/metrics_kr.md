@@ -146,8 +146,8 @@ filter predicate cache는 statdump 카운터가 없고 `cubrid plandump` 출력�
 `cms_metrics_plandump_interval`(기본 600초)마다 `plandump` task를 실행합니다(`plandrop`은 쓰지 않음). plandump는 캐시된
 plan을 모두 출력하므로 간격을 길게 둡니다. plandump가 출력하는 그대로 서버 시작 이후의 적중률을 냅니다:
 `cubrid_plandump_xasl_cache_hit_ratio`(`Hits` / `Lookups`), `cubrid_plandump_filter_cache_hit_ratio`(`Entry Hits` / `Lookups`).
-해당 캐시에 조회가 없었거나(예: 필터 인덱스를 쓰지 않음) 캐시가 꺼져 있으면 그 비율은 나오지 않습니다. 실행 사이에는 마지막 값을
-그대로 냅니다.
+해당 캐시에 조회가 없었거나(예: 필터 인덱스를 쓰지 않음) 캐시가 꺼져 있으면 그 비율은 나오지 않습니다. 실행 사이에는 볼륨
+(`cms_metrics_space_interval`)과 마찬가지로 마지막 값을 그대로 냅니다. 둘 다 거기 들어 있는 데이터베이스가 내려가면 바로 다시 수집합니다.
 
 한 번 실행하는 비용은 남기는 숫자 네 개보다 큽니다. 서버는 캐시된 plan을 모두 돌며 SQL 문과 함께 출력하고, cub_manager는 그 출력
 전체를 메모리에 올려 읽습니다. 기본 plan cache(`max_plan_cache_entries` 1000)에서는 많아야 1MB 정도입니다. plan cache를 훨씬 크게
