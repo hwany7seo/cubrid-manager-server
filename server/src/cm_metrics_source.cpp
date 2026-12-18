@@ -131,27 +131,6 @@ metrics_call_task (const char *task, Json::Value &req, Json::Value &res, string 
   return false;
 }
 
-void
-metrics_db_target (const string &db, string &target, int &ha_mode)
-{
-  char namebuf[DB_NAME_LEN + MAXHOSTNAMELEN];
-
-  strcpy_limit (namebuf, db.c_str (), sizeof (namebuf));
-  ha_mode = 0;
-  cms_database_mode (namebuf, &ha_mode);
-  if (ha_mode != 0)
-    {
-      char at_host[DB_NAME_LEN + MAXHOSTNAMELEN];
-      append_host_to_dbname (at_host, db.c_str (), sizeof (at_host));
-      target = at_host;
-      ha_mode = 1;
-    }
-  else
-    {
-      target = db;
-    }
-}
-
 bool
 metrics_check_user (const string &user, const string &pass)
 {

@@ -536,8 +536,6 @@ collect_host (prom_writer &w)
 struct active_db
 {
   string name;
-  string target;   /* name passed to the utilities: dbname, or dbname@host for HA */
-  int ha_mode;
 };
 
 static bool
@@ -581,10 +579,11 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 	      active_db adb;
 
 	      adb.name = name;
-	      metrics_db_target (name, adb.target, adb.ha_mode);
 	      actives.push_back (adb);
+#if defined (WINDOWS)
 	      w.add ("cubrid_db_ha_mode", "gauge", "Whether the database runs in HA mode (1) or not (0).",
-		     L ("db", name), adb.ha_mode);
+		     L ("db", name), 0);	/* no HA on Windows; on Linux from the ha collector */
+#endif
 	    }
 	}
     }
@@ -717,9 +716,10 @@ static const struct
 /*
  * The server counts its global statistics only while a client watches them
  * (perfmon n_watchers > 0), so a one-shot `cubrid statdump` reads zeros unless
- * a `cubrid statdump -i` runs. Every cycle, for every active database, the
- * start_statdump task makes sure one runs (the one CUBRID Manager starts and
- * stops, shared with it), and the statdump task reads every item.
+ * a `cubrid statdump -i` runs. For every active database the start_statdump
+ * task makes sure one runs (the one CUBRID Manager starts and stops, shared
+ * with it), called again only when that statdump is gone, and the statdump
+ * task reads every item.
  */
 #define STATDUMP_KEEP_INTERVAL  "60"	/* output of the kept statdump is discarded */
 
@@ -735,6 +735,19 @@ struct statdump_state
   statdump_state () : pid (-1), started (0), up (false), restarts (0), plan_lookups (-1), plan_hits (-1) {}
 };
 static map<string, statdump_state> g_statdump;
+
+/* whether pid is a running cubrid statdump (its /proc/<pid>/cmdline) */
+static bool
+is_statdump_process (int pid)
+{
+  string cmd;
+
+  if (pid <= 0 || !read_file ("/proc/" + itos (pid) + "/cmdline", cmd))
+    {
+      return false;
+    }
+  return cmd.find ("statdump") != string::npos;
+}
 
 /* an item of the statdump task response: num_..., time_... or data_page_buffer_hit_ratio */
 static bool
@@ -775,18 +788,29 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
       string errmsg;
 
       /*
-       * keep the statistics on: the task starts a statdump ("launch":"new"), or
-       * reports the one that runs ("launch":"existing", note "already running"),
-       * with its pid either way. A new one, or another pid, after one ran means
-       * the watch was interrupted: a restart. The start time is known only for
-       * one this collector had started ("new").
+       * keep the statistics on: while the statdump of the last cycle still runs
+       * (/proc), nothing to do. Otherwise the task starts one ("launch":"new"),
+       * or reports the one that runs ("launch":"existing", note "already
+       * running"), with its pid either way. A new one, or another pid, after one
+       * ran means the watch was interrupted: a restart. The start time is known
+       * only for one this collector had started ("new").
        */
-      kreq["dbname"] = db.name;
-      kreq["interval"] = STATDUMP_KEEP_INTERVAL;
-      metrics_call_task ("start_statdump", kreq, kres, errmsg);	/* returns 0 on success: see pid */
-      int pid = (int) json_num (kres["pid"]);
-      string launch = kres["launch"].asString ();
-      bool existing = (launch == "existing" || kres["note"].asString () == "already running");
+      int pid = -1;
+      bool existing = false;
+      if (sd.up && is_statdump_process (sd.pid))
+	{
+	  /* still runs: no task call (start_statdump runs cubrid server status every time) */
+	  pid = sd.pid;
+	  existing = true;
+	}
+      else
+	{
+	  kreq["dbname"] = db.name;
+	  kreq["interval"] = STATDUMP_KEEP_INTERVAL;
+	  metrics_call_task ("start_statdump", kreq, kres, errmsg);	/* returns 0 on success: see pid */
+	  pid = (int) json_num (kres["pid"]);
+	  existing = (kres["launch"].asString () == "existing" || kres["note"].asString () == "already running");
+	}
       if (pid > 0 && !existing)
 	{
 	  if (sd.up)
@@ -1281,17 +1305,30 @@ ha_process (prom_writer &w, const string &type, const Json::Value &e, vector<ha_
  * collect_ha () - the heartbeatlist task (cubrid heartbeat list: nodes and
  * HA processes), and gethaapplyinfo for every copied log.
  */
+/* cubrid_db_ha_mode of every active database: 1 for those heartbeat runs a server of */
+static void
+ha_mode_of_dbs (prom_writer &w, const vector<active_db> &actives, const set<string> &ha_dbs)
+{
+  for (size_t i = 0; i < actives.size (); i++)
+    {
+      w.add ("cubrid_db_ha_mode", "gauge", "Whether the database runs in HA mode (1) or not (0).",
+	     L ("db", actives[i].name), ha_dbs.count (actives[i].name) ? 1 : 0);
+    }
+}
+
 static bool
-collect_ha (prom_writer &w)
+collect_ha (prom_writer &w, const vector<active_db> &actives)
 {
   Json::Value req, res;
   string errmsg;
   bool ok = true;
+  set<string> ha_dbs;
 
   req["dbmodeall"] = "y";
   if (!metrics_call_task ("heartbeatlist", req, res, errmsg) || res["currentnode"].asString ().empty ())
     {
       w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", 0);
+      ha_mode_of_dbs (w, actives, ha_dbs);
       return true;   /* HA not configured or heartbeat not running: not an error */
     }
   w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", 1);
@@ -1322,6 +1359,7 @@ collect_ha (prom_writer &w)
 	{
 	  string db = proc["dbname"].asString ();
 	  string st = proc["state"].asString ();
+	  ha_dbs.insert (db);
 	  size_t us = st.rfind ("_and_");
 	  w.add ("cubrid_ha_server_state", "gauge", "HA state of the local database server (1 for it).",
 		 L ("db", db, "state", us != string::npos ? st.substr (us + 5) : st), 1);
@@ -1343,6 +1381,7 @@ collect_ha (prom_writer &w)
 	  ha_process (w, "copylogdb", cp[k], copylogs);
 	}
     }
+  ha_mode_of_dbs (w, actives, ha_dbs);
 
   for (size_t i = 0; i < copylogs.size (); i++)
     {
@@ -2259,7 +2298,7 @@ collect_once (void)
 #if !defined (WINDOWS)
   timed ("ha", [&]()
   {
-    return collect_ha (w);
+    return collect_ha (w, actives);
   });
   if (sco.iMetricsLockEvents == TRUE)
     {

@@ -43,9 +43,9 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
 * **task는 지금 그대로.** `/metrics`는 task가 현재 응답하는 내용만 씁니다. 이를 위해 task에 필드나 옵션을 추가하지 않았으므로
   `/cm_api` 응답은 이전과 같습니다.
 * **통계를 켜 둔 상태로 유지.** 서버는 클라이언트가 실행 통계를 지켜보는 동안(`perfmon` watcher)에만 통계를 세므로,
-  한 번만 실행하는 `cubrid statdump`는 0을 읽습니다. 그래서 매 주기, 동작 중인 모든 데이터베이스에 대해
-  `start_statdump` task가 `cubrid statdump -i`가 실행 중인지 확인합니다(CUBRID Manager가 시작·정지하는 것과 같은 것으로,
-  데이터베이스마다 하나이며 공유함). 그리고 `statdump` task가 그 항목을 읽습니다. 따라서 카운터는 감시를 시작한 시점
+  한 번만 실행하는 `cubrid statdump`는 0을 읽습니다. 그래서 동작 중인 모든 데이터베이스에 대해 `start_statdump` task로
+  `cubrid statdump -i`를 하나 띄워 둡니다(CUBRID Manager가 시작·정지하는 것과 같은 것으로, 데이터베이스마다 하나이며 공유함).
+  그 statdump가 없어졌을 때(`/proc`)만 task를 다시 부릅니다. `statdump` task는 매 주기 그 항목을 읽습니다. 따라서 카운터는 감시를 시작한 시점
   (`cubrid_statdump_watch_start_time_seconds`)부터 셉니다. `rate()`/`increase()`로 보십시오.
 * **데드락은 이벤트 로그에서.** 서버는 데드락 희생자마다 `DEADLOCK` 항목 하나, 잠금 타임아웃마다 `LOCK_TIMEOUT`
   항목 하나를 `$CUBRID/log/server/<db>_<부팅 시각>.event`에 씁니다(`<db>_latest.event`가 이를 가리킴).
@@ -280,7 +280,7 @@ wait:
 | 메트릭 | 타입 | 라벨 | 설명 |
 |---|---|---|---|
 | `cubrid_db_up` | gauge | db | 데이터베이스 서버가 실행 중인지 (1) 아닌지 (0). |
-| `cubrid_db_ha_mode` | gauge | db | 데이터베이스가 HA 모드로 실행되는지 (1) 아닌지 (0). |
+| `cubrid_db_ha_mode` | gauge | db | 데이터베이스가 HA 모드로 실행되는지 (1) 아닌지 (0): heartbeat가 그 서버를 실행 중인지 (heartbeatlist). |
 | `cubrid_databases` | gauge | state | 상태별 데이터베이스 수. |
 | `cubrid_db_server_cpu_seconds_total` | counter | db, mode | 데이터베이스 서버 프로세스가 쓴 CPU 시간. |
 | `cubrid_db_server_resident_memory_bytes` | gauge | db | 데이터베이스 서버 프로세스의 상주 메모리 크기. |

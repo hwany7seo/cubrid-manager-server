@@ -43,12 +43,6 @@
  */
 bool metrics_call_task (const char *task, Json::Value &req, Json::Value &res, std::string &errmsg);
 
-/*
- * metrics_db_target () - how the CUBRID utilities name a running database:
- * "db", or "db@host" for a database in HA mode (ha_mode 1).
- */
-void metrics_db_target (const std::string &db, std::string &target, int &ha_mode);
-
 /* metrics_check_user () - user and password against the users of cm.pass (the login check) */
 bool metrics_check_user (const std::string &user, const std::string &pass);
 

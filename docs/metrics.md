@@ -47,10 +47,10 @@ and nothing runs unless `cms_metrics=YES`.
 * **Tasks as they are.** `/metrics` uses only what the tasks answer today: no task got a new
   field or option for it, so `/cm_api` answers exactly as before.
 * **Statistics kept on.** The server counts its execution statistics only while a client
-  watches them (`perfmon` watchers), so a one-shot `cubrid statdump` reads zeros. Every
-  cycle, for every active database, the `start_statdump` task makes sure a
-  `cubrid statdump -i` runs (the same one CUBRID Manager starts and stops: one per database,
-  shared), and the `statdump` task reads its items. Counters therefore count from when the
+  watches them (`perfmon` watchers), so a one-shot `cubrid statdump` reads zeros. For every
+  active database the `start_statdump` task makes sure a `cubrid statdump -i` runs (the same
+  one CUBRID Manager starts and stops: one per database, shared); it is called again only
+  when that statdump is gone (`/proc`). The `statdump` task reads its items every cycle. Counters therefore count from when the
   watch started (`cubrid_statdump_watch_start_time_seconds`); use `rate()`/`increase()`.
 * **Deadlocks from the event log.** The server writes one `DEADLOCK` entry per deadlock
   victim and one `LOCK_TIMEOUT` entry per lock timeout to
@@ -308,7 +308,7 @@ names them, e.g. `num_file_creates`) is exported as `cubrid_statdump{db, stat}` 
 | Metric | Type | Labels | Description |
 |---|---|---|---|
 | `cubrid_db_up` | gauge | db | Whether the database server is running (1) or not (0). |
-| `cubrid_db_ha_mode` | gauge | db | Whether the database runs in HA mode (1) or not (0). |
+| `cubrid_db_ha_mode` | gauge | db | Whether the database runs in HA mode (1) or not (0): heartbeat runs its server (heartbeatlist). |
 | `cubrid_databases` | gauge | state | Number of databases by state. |
 | `cubrid_db_server_cpu_seconds_total` | counter | db, mode | CPU time used by the database server process (getdbprocstat). |
 | `cubrid_db_server_resident_memory_bytes` | gauge | db | Resident memory size of the database server process. |
