@@ -164,6 +164,13 @@ started: `cubrid_plandump_xasl_cache_hit_ratio` (`Hits` / `Lookups`) and
 its cache has had no lookup (e.g. no filtered index used) or is disabled. Between runs the
 last values are served again.
 
+Each run costs more than the four numbers it keeps: the server walks every cached plan to
+print it (with its SQL text), and cub_manager holds the whole output in memory while it
+reads it. With the default plan cache (`max_plan_cache_entries` 1000) that is about a
+megabyte at most; with a much larger plan cache, raise `cms_metrics_plandump_interval` or
+set `cms_metrics_plandump=NO`. The XASL ratio over each interval is also
+`cubrid_statdump_plan_cache_hit_ratio`, which costs nothing more.
+
 ## HA
 
 When CUBRID heartbeat runs on the host (`ha_mode=on`), the `ha` collector adds:

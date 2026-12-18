@@ -149,6 +149,11 @@ plan을 모두 출력하므로 간격을 길게 둡니다. plandump가 출력하
 해당 캐시에 조회가 없었거나(예: 필터 인덱스를 쓰지 않음) 캐시가 꺼져 있으면 그 비율은 나오지 않습니다. 실행 사이에는 마지막 값을
 그대로 냅니다.
 
+한 번 실행하는 비용은 남기는 숫자 네 개보다 큽니다. 서버는 캐시된 plan을 모두 돌며 SQL 문과 함께 출력하고, cub_manager는 그 출력
+전체를 메모리에 올려 읽습니다. 기본 plan cache(`max_plan_cache_entries` 1000)에서는 많아야 1MB 정도입니다. plan cache를 훨씬 크게
+잡았다면 `cms_metrics_plandump_interval`을 늘리거나 `cms_metrics_plandump=NO`로 끕니다. 구간별 XASL 적중률은 추가 비용이 없는
+`cubrid_statdump_plan_cache_hit_ratio`로도 볼 수 있습니다.
+
 ## HA
 
 호스트에서 CUBRID heartbeat가 실행 중이면(`ha_mode=on`) `ha` 수집기가 다음을 추가합니다.
