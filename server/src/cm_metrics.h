@@ -34,6 +34,9 @@
  *                                entries of $CUBRID/log/server/<db>_latest.event
  *   cms_metrics_lock_event_labels NONE/TABLE/PROGRAM/ALL, default PROGRAM: the
  *                                per-table / per-program deadlock series to expose
+ *   cms_metrics_statdump         YES/NO, default YES: keep one cubrid statdump -i per
+ *                                active database running (start_statdump), so that the
+ *                                server counts its statistics
  *   cms_metrics_transactions     YES/NO, default YES: the transactions of each database
  *                                (gettransactioninfo task, cubrid tranlist)
  *   cms_metrics_long_transaction_time seconds (1 - 86400), default 3: query or

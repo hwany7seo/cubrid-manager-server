@@ -836,55 +836,58 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
        * ran means the watch was interrupted: a restart. The start time is known
        * only for one this collector had started ("new").
        */
-      int pid = -1;
-      bool existing = false;
-      if (sd.up && is_statdump_process (sd.pid))
+      if (sco.iMetricsStatdump == TRUE)
 	{
-	  /* still runs: no task call (start_statdump runs cubrid server status every time) */
-	  pid = sd.pid;
-	  existing = true;
-	}
-      else
-	{
-	  kreq["dbname"] = db.name;
-	  kreq["interval"] = STATDUMP_KEEP_INTERVAL;
-	  metrics_call_task ("start_statdump", kreq, kres, errmsg);	/* returns 0 on success: see pid */
-	  pid = (int) json_num (kres["pid"]);
-	  existing = (kres["launch"].asString () == "existing" || kres["note"].asString () == "already running");
-	}
-      if (pid > 0 && !existing)
-	{
-	  if (sd.up)
+	  int pid = -1;
+	  bool existing = false;
+	  if (sd.up && is_statdump_process (sd.pid))
 	    {
-	      sd.restarts++;	/* the one before ended, and the task started another */
+	      /* still runs: no task call (start_statdump runs cubrid server status every time) */
+	      pid = sd.pid;
+	      existing = true;
 	    }
-	  sd.pid = pid;
-	  sd.started = (double) time (NULL);
-	  sd.up = true;
-	}
-      else if (existing)
-	{
-	  if (pid > 0 && pid != sd.pid)
+	  else
 	    {
-	      if (sd.up && sd.pid > 0)
+	      kreq["dbname"] = db.name;
+	      kreq["interval"] = STATDUMP_KEEP_INTERVAL;
+	      metrics_call_task ("start_statdump", kreq, kres, errmsg);        /* returns 0 on success: see pid */
+	      pid = (int) json_num (kres["pid"]);
+	      existing = (kres["launch"].asString () == "existing" || kres["note"].asString () == "already running");
+	    }
+	  if (pid > 0 && !existing)
+	    {
+	      if (sd.up)
 		{
-		  sd.restarts++;	/* replaced by someone else (e.g. a CUBRID Manager client) */
+		  sd.restarts++;        /* the one before ended, and the task started another */
 		}
 	      sd.pid = pid;
-	      sd.started = 0;	/* not started by this collector: unknown */
+	      sd.started = (double) time (NULL);
+	      sd.up = true;
 	    }
-	  sd.up = true;
+	  else if (existing)
+	    {
+	      if (pid > 0 && pid != sd.pid)
+		{
+		  if (sd.up && sd.pid > 0)
+		    {
+		      sd.restarts++;        /* replaced by someone else (e.g. a CUBRID Manager client) */
+		    }
+		  sd.pid = pid;
+		  sd.started = 0;        /* not started by this collector: unknown */
+		}
+	      sd.up = true;
+	    }
+	  else
+	    {
+	      LOG_WARN ("metrics: cannot keep the statistics of %s on: %s", db.name.c_str (),
+			kres["note"].asString ().c_str ());
+	      sd.up = false;
+	    }
+	  w.add ("cubrid_statdump_watcher_up", "gauge", "Whether the cubrid statdump that keeps the statistics on runs.",
+		 lb, sd.up ? 1 : 0);
+	  w.add ("cubrid_statdump_watcher_restarts_total", "counter",
+		 "Times the cubrid statdump that keeps the statistics on was started again.", lb, (double) sd.restarts);
 	}
-      else
-	{
-	  LOG_WARN ("metrics: cannot keep the statistics of %s on: %s", db.name.c_str (),
-		    kres["note"].asString ().c_str ());
-	  sd.up = false;
-	}
-      w.add ("cubrid_statdump_watcher_up", "gauge", "Whether the cubrid statdump that keeps the statistics on runs.",
-	     lb, sd.up ? 1 : 0);
-      w.add ("cubrid_statdump_watcher_restarts_total", "counter",
-	     "Times the cubrid statdump that keeps the statistics on was started again.", lb, (double) sd.restarts);
 
       req["dbname"] = db.name;
       if (!metrics_call_task ("statdump", req, res, errmsg))
@@ -895,7 +898,7 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 	  continue;
 	}
       w.add ("cubrid_statdump_success", "gauge", "Whether the statdump of the database succeeded.", lb, 1);
-      if (sd.up && sd.started > 0)
+      if (sco.iMetricsStatdump == TRUE && sd.up && sd.started > 0)
 	{
 	  w.add ("cubrid_statdump_watch_start_time_seconds", "gauge",
 		 "When the statistics watch of the database started (counters only count while watched).", lb, sd.started);

@@ -74,6 +74,7 @@ and nothing runs unless `cms_metrics=YES`.
 | `cms_metrics_auth` | BASIC / NONE | BASIC | HTTP basic authentication with a user of `cm.pass`. |
 | `cms_metrics_lock_events` | YES / NO | YES | Count the `DEADLOCK` / `LOCK_TIMEOUT` entries of the event log. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | Also count deadlock victims by table and/or by client program. |
+| `cms_metrics_statdump` | YES / NO | YES | Keep one `cubrid statdump -i` per active database running so that the server counts its statistics (see [Known limitations](#known-limitations)). |
 | `cms_metrics_transactions` | YES / NO | YES | Collect the transactions of each database (`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | Seconds of query or transaction time counted as long. |
 | `cms_metrics_plandump` | YES / NO | YES | Collect the plan cache hit ratios of `cubrid plandump`. |
@@ -240,6 +241,18 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
   `cubrid_statdump_watch_start_time_seconds` is the start of the statdump this
   cub_manager started; it is absent while the one that runs was started by someone else or
   by an earlier cub_manager.
+* **The statdump that is kept running** (`cms_metrics_statdump=YES`):
+  * a CUBRID Manager client cannot stop it for long: `stop_statdump` stops it, and the next
+    cycle starts it again;
+  * it holds one of the 16 statdump slots of cub_manager (`MAX_STATDUMP_PROC`): with more
+    than 16 active databases the statistics of the others cannot be kept on, and a CUBRID
+    Manager client gets "too many concurrent statdump processes" sooner;
+  * the server keeps its statistics on (perfmon watch) all the time, and the statdump is a
+    client of the database, listed by `cubrid tranlist` (program `statdump`).
+
+  With `cms_metrics_statdump=NO` none of this happens, and the `cubrid_statdump_*` counters
+  stay 0 unless something else watches the statistics (another `cubrid statdump -i`, or
+  `stats_on=yes`); the watcher metrics are not exported.
 * **One connection per database.** That statdump is a client of its database (like any
   `cubrid statdump -i`), and each cycle runs one more short `cubrid statdump` per database.
 * **No timeout on the utilities.** The tasks run the CUBRID utilities and wait for them, as

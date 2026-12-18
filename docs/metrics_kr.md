@@ -66,6 +66,7 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
 | `cms_metrics_auth` | BASIC / NONE | BASIC | `cm.pass` 사용자로 HTTP 기본 인증을 합니다. |
 | `cms_metrics_lock_events` | YES / NO | YES | 이벤트 로그의 `DEADLOCK` / `LOCK_TIMEOUT` 항목을 셉니다. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | 데드락 희생자를 테이블별, 클라이언트 프로그램별로도 셉니다. |
+| `cms_metrics_statdump` | YES / NO | YES | 서버가 통계를 세도록 동작 중인 데이터베이스마다 `cubrid statdump -i`를 하나 띄워 둡니다([알려진 제약](#알려진-제약) 참고). |
 | `cms_metrics_transactions` | YES / NO | YES | 데이터베이스별 트랜잭션을 수집합니다(`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | 오래 걸린다고 볼 쿼리·트랜잭션 시간(초). |
 | `cms_metrics_plandump` | YES / NO | YES | `cubrid plandump`의 plan cache 적중률을 수집합니다. |
@@ -213,6 +214,14 @@ wait:
   `"launch":"existing"`으로 응답). 그래서 재시작으로 세지 않습니다. `cubrid_statdump_watch_start_time_seconds`는 이
   cub_manager가 띄운 statdump의 시작 시각입니다. 다른 곳이나 이전 cub_manager가 띄운 statdump가 실행 중이면 이 값은
   나오지 않습니다.
+* **띄워 두는 statdump** (`cms_metrics_statdump=YES`):
+  * CUBRID Manager 클라이언트가 오래 멈출 수 없습니다. `stop_statdump`로 멈춰도 다음 주기에 다시 띄웁니다.
+  * cub_manager의 statdump 자리 16개(`MAX_STATDUMP_PROC`) 중 하나씩 차지합니다. 동작 중인 데이터베이스가 16개를 넘으면 나머지의
+    통계는 켜 둘 수 없고, CUBRID Manager 클라이언트도 "too many concurrent statdump processes"를 더 빨리 받습니다.
+  * 서버는 통계(perfmon watch)를 늘 켜 두며, statdump는 데이터베이스의 클라이언트로 `cubrid tranlist`에 보입니다(프로그램 `statdump`).
+
+  `cms_metrics_statdump=NO`이면 이런 일이 없는 대신, 다른 곳에서 통계를 지켜보지 않는 한(다른 `cubrid statdump -i` 또는
+  `stats_on=yes`) `cubrid_statdump_*` 카운터는 0으로 남고 watcher 메트릭은 내보내지 않습니다.
 * **데이터베이스당 연결 하나.** 그 statdump는 해당 데이터베이스의 클라이언트입니다(다른 `cubrid statdump -i`와 같음).
   또 매 주기 데이터베이스마다 짧은 `cubrid statdump`를 한 번 더 실행합니다.
 * **유틸리티에 타임아웃 없음.** task는 `/cm_api`에서와 마찬가지로 CUBRID 유틸리티를 실행하고 끝날 때까지 기다립니다.
