@@ -1198,15 +1198,16 @@ main (int argc, char **argv)
 
   start_auto_thread ();
 
-  if (sco.iMetricsEnable == TRUE)
-    {
-      cm_metrics_start ();
-    }
-
   find_and_parse_cub_admin_version (cubrid_version_major, cubrid_version_minor, cubrid_version_build,
 				    sizeof (cubrid_version_build));
   LOG_INFO ("started '%s' with Engine Version: %d.%d (%s)", argv[0], cubrid_version_major, cubrid_version_minor,
 	    cubrid_version_build);
+
+  /* after the engine version is known: some tasks it calls depend on it (gettransactioninfo) */
+  if (sco.iMetricsEnable == TRUE)
+    {
+      cm_metrics_start ();
+    }
   ext_load_smtp_server_conf ();
 
   if (start_service () < 0)
