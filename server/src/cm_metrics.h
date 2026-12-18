@@ -37,8 +37,8 @@
  *   cms_metrics_statdump         YES/NO, default YES: keep one cubrid statdump -i per
  *                                active database running (start_statdump), so that the
  *                                server counts its statistics
- *   cms_metrics_statdump_raw     YES/NO, default NO: also every item of the statdump task
- *                                as cubrid_statdump{db,stat}
+ *   cms_metrics_statdump_raw     YES/NO, default NO: also the statdump task items that have
+ *                                no metric of their own, as cubrid_statdump{db,stat}
  *   cms_metrics_transactions     YES/NO, default YES: the transactions of each database
  *                                (gettransactioninfo task, cubrid tranlist)
  *   cms_metrics_long_transaction_time seconds (1 - 86400), default 3: query or

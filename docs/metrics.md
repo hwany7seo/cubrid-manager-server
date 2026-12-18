@@ -75,7 +75,7 @@ and nothing runs unless `cms_metrics=YES`.
 | `cms_metrics_lock_events` | YES / NO | YES | Count the `DEADLOCK` / `LOCK_TIMEOUT` entries of the event log. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | Also count deadlock victims by table and/or by client program. |
 | `cms_metrics_statdump` | YES / NO | YES | Keep one `cubrid statdump -i` per active database running so that the server counts its statistics (see [Known limitations](#known-limitations)). |
-| `cms_metrics_statdump_raw` | YES / NO | NO | Also export every item of the `statdump` task as `cubrid_statdump{db, stat}` (76 series per database). |
+| `cms_metrics_statdump_raw` | YES / NO | NO | Also export the `statdump` task items that have no metric of their own as `cubrid_statdump{db, stat}` (22 series per database). |
 | `cms_metrics_transactions` | YES / NO | YES | Collect the transactions of each database (`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | Seconds of query or transaction time counted as long. |
 | `cms_metrics_cas` | YES / NO | YES | Export the `cubrid_cas_*` series (eight per CAS). NO for brokers with many CAS: the broker totals, `cubrid_broker_cas_by_status` included, stay. |
@@ -279,9 +279,10 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
 
 ## Metric reference
 
-With `cms_metrics_statdump_raw=YES`, every item the `statdump` task returns (76, named as
-the task names them, e.g. `num_file_creates`) is also exported as `cubrid_statdump{db, stat}`
-(untyped; `num_*` items are cumulative counters). Items the engine does not print read 0.
+With `cms_metrics_statdump_raw=YES`, the items of the `statdump` task that have no metric
+of their own below (22 of its 76, named as the task names them, e.g. `num_file_creates`)
+are also exported as `cubrid_statdump{db, stat}` (untyped; `num_*` items are cumulative
+counters). Items the engine does not print read 0.
 
 ### CMS / collector
 
@@ -400,7 +401,7 @@ the task names them, e.g. `num_file_creates`) is also exported as `cubrid_statdu
 | `cubrid_statdump_plan_cache_hit_ratio` | gauge | db | XASL plan cache hits per lookup since the previous collection (0..1); absent for an interval without lookups. |
 | `cubrid_statdump_ha_replication_delay_seconds` | gauge | db | HA replication delay. |
 | `cubrid_statdump_prior_lsa_list_size` | gauge | db | Size of the prior LSA list. |
-| `cubrid_statdump` | untyped | db, stat | Every item of the statdump task (counters are cumulative while watched). Only with `cms_metrics_statdump_raw=YES`. |
+| `cubrid_statdump` | untyped | db, stat | Items of the statdump task without a metric of their own (counters are cumulative while watched). Only with `cms_metrics_statdump_raw=YES`. |
 
 ### Database: transactions
 

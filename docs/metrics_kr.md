@@ -67,7 +67,7 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
 | `cms_metrics_lock_events` | YES / NO | YES | 이벤트 로그의 `DEADLOCK` / `LOCK_TIMEOUT` 항목을 셉니다. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | 데드락 희생자를 테이블별, 클라이언트 프로그램별로도 셉니다. |
 | `cms_metrics_statdump` | YES / NO | YES | 서버가 통계를 세도록 동작 중인 데이터베이스마다 `cubrid statdump -i`를 하나 띄워 둡니다([알려진 제약](#알려진-제약) 참고). |
-| `cms_metrics_statdump_raw` | YES / NO | NO | `statdump` task의 모든 항목을 `cubrid_statdump{db, stat}`로도 내보냅니다(데이터베이스마다 76개). |
+| `cms_metrics_statdump_raw` | YES / NO | NO | `statdump` task 항목 중 따로 이름 붙은 메트릭이 없는 항목을 `cubrid_statdump{db, stat}`로도 내보냅니다(데이터베이스마다 22개). |
 | `cms_metrics_transactions` | YES / NO | YES | 데이터베이스별 트랜잭션을 수집합니다(`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | 오래 걸린다고 볼 쿼리·트랜잭션 시간(초). |
 | `cms_metrics_cas` | YES / NO | YES | `cubrid_cas_*` 시계열(CAS마다 8개)을 내보냅니다. CAS가 많은 브로커라면 NO로 둡니다. `cubrid_broker_cas_by_status`를 포함한 브로커 합계는 그대로 나옵니다. |
@@ -242,8 +242,8 @@ wait:
 
 ## 메트릭 목록
 
-`cms_metrics_statdump_raw=YES`이면 아래 항목 외에도 `statdump` task가 돌려주는 모든 항목(76개, `num_file_creates`처럼
-task가 붙인 이름)을 `cubrid_statdump{db, stat}`(untyped)로 내보냅니다. `num_*` 항목은 누적 카운터입니다. 엔진이 출력하지 않는 항목은 0입니다.
+`cms_metrics_statdump_raw=YES`이면 `statdump` task 항목 중 아래에 따로 이름 붙은 메트릭이 없는 항목(76개 중 22개,
+`num_file_creates`처럼 task가 붙인 이름)을 `cubrid_statdump{db, stat}`(untyped)로도 내보냅니다. `num_*` 항목은 누적 카운터입니다. 엔진이 출력하지 않는 항목은 0입니다.
 
 ### CMS / 수집기
 
@@ -362,7 +362,7 @@ task가 붙인 이름)을 `cubrid_statdump{db, stat}`(untyped)로 내보냅니�
 | `cubrid_statdump_plan_cache_total` | counter | db, event | 쿼리 계획 캐시 이벤트 수. |
 | `cubrid_statdump_ha_replication_delay_seconds` | gauge | db | HA 복제 지연. |
 | `cubrid_statdump_prior_lsa_list_size` | gauge | db | prior LSA 리스트의 크기. |
-| `cubrid_statdump` | untyped | db, stat | statdump task의 모든 항목 (카운터는 감시하는 동안 누적). `cms_metrics_statdump_raw=YES`일 때만. |
+| `cubrid_statdump` | untyped | db, stat | 따로 이름 붙은 메트릭이 없는 statdump task 항목 (카운터는 감시하는 동안 누적). `cms_metrics_statdump_raw=YES`일 때만. |
 
 ### 데이터베이스: 트랜잭션
 

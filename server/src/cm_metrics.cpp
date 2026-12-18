@@ -712,7 +712,7 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 /*
  * Well-known statdump items exposed under their own metric names, by the
  * names the statdump task returns them under. With cms_metrics_statdump_raw
- * every item (these included) is also exposed as cubrid_statdump{db,stat}.
+ * the other items are exposed as cubrid_statdump{db,stat}.
  */
 static const struct
 {
@@ -837,6 +837,20 @@ is_statdump_item (const string &name)
 {
   return name.compare (0, 4, "num_") == 0 || name.compare (0, 5, "time_") == 0
 	 || name == "data_page_buffer_hit_ratio";
+}
+
+/* an item exported under its own name (statdump_map), so not again in cubrid_statdump{db,stat} */
+static bool
+is_named_statdump_item (const string &name)
+{
+  for (size_t k = 0; k < sizeof (statdump_map) / sizeof (statdump_map[0]); k++)
+    {
+      if (name == statdump_map[k].stat)
+	{
+	  return true;
+	}
+    }
+  return false;
 }
 
 static bool
@@ -1025,10 +1039,10 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
       Json::Value::Members names = res.getMemberNames ();
       for (size_t k = 0; k < names.size (); k++)
 	{
-	  if (is_statdump_item (names[k]))
+	  if (is_statdump_item (names[k]) && !is_named_statdump_item (names[k]))
 	    {
 	      w.add ("cubrid_statdump", "untyped",
-		     "Every item of the statdump task (counters are cumulative while watched).",
+		     "Items of the statdump task without a metric of their own (counters are cumulative while watched).",
 		     L ("db", db.name, "stat", names[k]), json_num (res[names[k]]));
 	    }
 	}
