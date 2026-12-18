@@ -1707,7 +1707,7 @@ proc_cpu_prune (void)
  * getbrokerstatus task (their CAS and job queues), as CUBRID Manager shows them.
  */
 static bool
-collect_brokers (prom_writer &w)
+collect_brokers_of (prom_writer &w)
 {
   Json::Value req, res, sreq, sres;
   string errmsg;
@@ -1863,10 +1863,17 @@ collect_brokers (prom_writer &w)
 		 L ("broker", name, "status", it->first), it->second);
 	}
     }
-#if !defined (WINDOWS)
-  proc_cpu_prune ();
-#endif
   return true;
+}
+
+static bool
+collect_brokers (prom_writer &w)
+{
+  bool ok = collect_brokers_of (w);
+#if !defined (WINDOWS)
+  proc_cpu_prune ();	/* on every way out, so that a reused pid never meets an old sample */
+#endif
+  return ok;
 }
 
 /* ------------------------------------------------------------------------- */
