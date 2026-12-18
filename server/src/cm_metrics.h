@@ -41,6 +41,8 @@
  *                                (gettransactioninfo task, cubrid tranlist)
  *   cms_metrics_long_transaction_time seconds (1 - 86400), default 3: query or
  *                                transaction time counted as long
+ *   cms_metrics_cas              YES/NO, default YES: the cubrid_cas_* series (several per
+ *                                CAS); the broker totals are exported either way
  *   cms_metrics_plandump         YES/NO, default YES: plan cache hit ratios (plandump task)
  *   cms_metrics_plandump_interval seconds between plandump runs (60 - 86400), default 600
  */

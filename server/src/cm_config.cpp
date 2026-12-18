@@ -279,6 +279,7 @@ uReadSystemConfig (void)
   sco.iMetricsLockEvents = TRUE;
   sco.iMetricsLockEventLabels = DEFAULT_METRICS_LOCK_LABELS;
   sco.iMetricsTransactions = TRUE;
+  sco.iMetricsCas = TRUE;
   sco.iMetricsStatdump = TRUE;
   sco.iMetricsLongTransactionTime = DEFAULT_METRICS_LONG_TRAN_TIME;
   sco.iMetricsPlandump = TRUE;
@@ -471,6 +472,10 @@ uReadSystemConfig (void)
       else if (strcasecmp (ent_name, "cms_metrics_transactions") == 0)
 	{
 	  sco.iMetricsTransactions = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_cas") == 0)
+	{
+	  sco.iMetricsCas = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
 	}
       else if (strcasecmp (ent_name, "cms_metrics_long_transaction_time") == 0)
 	{

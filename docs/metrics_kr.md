@@ -69,6 +69,7 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
 | `cms_metrics_statdump` | YES / NO | YES | 서버가 통계를 세도록 동작 중인 데이터베이스마다 `cubrid statdump -i`를 하나 띄워 둡니다([알려진 제약](#알려진-제약) 참고). |
 | `cms_metrics_transactions` | YES / NO | YES | 데이터베이스별 트랜잭션을 수집합니다(`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | 오래 걸린다고 볼 쿼리·트랜잭션 시간(초). |
+| `cms_metrics_cas` | YES / NO | YES | `cubrid_cas_*` 시계열(CAS마다 8개)을 내보냅니다. CAS가 많은 브로커라면 NO로 둡니다. `cubrid_broker_cas_by_status`를 포함한 브로커 합계는 그대로 나옵니다. |
 | `cms_metrics_plandump` | YES / NO | YES | `cubrid plandump`의 plan cache 적중률을 수집합니다. |
 | `cms_metrics_plandump_interval` | 60 - 86400 | 600 | plandump 실행 간격(초). |
 
@@ -434,6 +435,8 @@ wait:
 | `cubrid_broker_cas_by_status` | gauge | broker, status | 상태별 브로커의 CAS 수. |
 
 ### CAS
+
+`cms_metrics_cas=NO`이면 나오지 않습니다.
 
 | 메트릭 | 타입 | 라벨 | 설명 |
 |---|---|---|---|

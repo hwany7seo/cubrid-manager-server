@@ -77,6 +77,7 @@ and nothing runs unless `cms_metrics=YES`.
 | `cms_metrics_statdump` | YES / NO | YES | Keep one `cubrid statdump -i` per active database running so that the server counts its statistics (see [Known limitations](#known-limitations)). |
 | `cms_metrics_transactions` | YES / NO | YES | Collect the transactions of each database (`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | Seconds of query or transaction time counted as long. |
+| `cms_metrics_cas` | YES / NO | YES | Export the `cubrid_cas_*` series (eight per CAS). NO for brokers with many CAS: the broker totals, `cubrid_broker_cas_by_status` included, stay. |
 | `cms_metrics_plandump` | YES / NO | YES | Collect the plan cache hit ratios of `cubrid plandump`. |
 | `cms_metrics_plandump_interval` | 60 - 86400 | 600 | Seconds between plandump runs. |
 
@@ -472,6 +473,8 @@ names them, e.g. `num_file_creates`) is exported as `cubrid_statdump{db, stat}` 
 | `cubrid_broker_cas_by_status` | gauge | broker, status | Number of CAS of the broker, by status. |
 
 ### CAS
+
+Not exported with `cms_metrics_cas=NO`.
 
 | Metric | Type | Labels | Description |
 |---|---|---|---|

@@ -1848,6 +1848,10 @@ collect_brokers_of (prom_writer &w)
 	  label_list cl = L ("broker", name, "cas", id);
 
 	  by_status[st_label]++;
+	  if (sco.iMetricsCas != TRUE)
+	    {
+	      continue;        /* counted in cubrid_broker_cas_by_status only */
+	    }
 	  w.add ("cubrid_cas_status", "gauge", "Status of the CAS (1 for its current status).",
 		 L ("broker", name, "cas", id, "status", st_label), 1);
 	  w.add ("cubrid_cas_transactions_total", "counter", "Transactions processed by the CAS.", cl,
