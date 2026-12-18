@@ -711,8 +711,8 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 
 /*
  * Well-known statdump items exposed under their own metric names, by the
- * names the statdump task returns them under. Every item (these included) is
- * also exposed as cubrid_statdump{db,stat}.
+ * names the statdump task returns them under. With cms_metrics_statdump_raw
+ * every item (these included) is also exposed as cubrid_statdump{db,stat}.
  */
 static const struct
 {
@@ -1018,6 +1018,10 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 	  sd.plan_hits = hits;
 	}
 
+      if (sco.iMetricsStatdumpRaw != TRUE)
+	{
+	  continue;
+	}
       Json::Value::Members names = res.getMemberNames ();
       for (size_t k = 0; k < names.size (); k++)
 	{

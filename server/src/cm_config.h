@@ -637,6 +637,7 @@ typedef struct
   int iMetricsLockEventLabels;	/* cms_metrics_lock_event_labels: METRICS_LOCK_LABEL_* bits */
   int iMetricsTransactions;	/* cms_metrics_transactions (YES/NO) */
   int iMetricsCas;		/* cms_metrics_cas (YES/NO): the per-CAS series */
+  int iMetricsStatdumpRaw;	/* cms_metrics_statdump_raw (YES/NO): cubrid_statdump{db,stat} */
   int iMetricsStatdump;		/* cms_metrics_statdump (YES/NO): keep a cubrid statdump -i running */
   int iMetricsLongTransactionTime;	/* cms_metrics_long_transaction_time (seconds) */
   int iMetricsPlandump;		/* cms_metrics_plandump (YES/NO) */
