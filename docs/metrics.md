@@ -103,6 +103,18 @@ scrape_configs:
       - targets: ["db-host:8001"]
 ```
 
+A scrape always returns every family. To store fewer series, turn families off in
+`cm.conf` (`cms_metrics_cas`, `cms_metrics_statdump_raw`, `cms_metrics_transactions`, ...),
+which also saves the collection, or drop them in Prometheus with `metric_relabel_configs`
+in the scrape job above, which only saves the storage:
+
+```yaml
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "cubrid_cas_(cpu_percent|memory_bytes)"
+        action: drop
+```
+
 A collection that is stuck (see [Known limitations](#known-limitations)) is not served as
 current values. Alert on it, and on a target that cannot be scraped:
 

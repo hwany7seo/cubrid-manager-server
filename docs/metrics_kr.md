@@ -94,6 +94,17 @@ scrape_configs:
       - targets: ["db-host:8001"]
 ```
 
+스크랩은 항상 모든 메트릭을 돌려줍니다. 저장하는 시계열을 줄이려면 `cm.conf`에서 메트릭을 끄거나
+(`cms_metrics_cas`, `cms_metrics_statdump_raw`, `cms_metrics_transactions` 등. 수집 비용도 줄어듭니다),
+위 스크랩 작업에 `metric_relabel_configs`를 넣어 Prometheus에서 버립니다(저장 비용만 줄어듭니다).
+
+```yaml
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "cubrid_cas_(cpu_percent|memory_bytes)"
+        action: drop
+```
+
 멈춘 수집([알려진 제약](#알려진-제약) 참고)의 스냅샷은 현재 값으로 내보내지 않습니다. 이 상황과 스크랩 실패에 경보를 겁니다.
 
 ```yaml
