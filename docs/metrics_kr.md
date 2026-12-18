@@ -256,208 +256,211 @@ wait:
 `cms_metrics_statdump_raw=YES`이면 `statdump` task 항목 중 아래에 따로 이름 붙은 메트릭이 없는 항목(76개 중 22개,
 `num_file_creates`처럼 task가 붙인 이름)을 `cubrid_statdump{db, stat}`(untyped)로도 내보냅니다. `num_*` 항목은 누적 카운터입니다. 엔진이 출력하지 않는 항목은 0입니다.
 
+**CUBRID 값** 열은 메트릭이 읽는 CUBRID 값입니다. task 이름 뒤는 그 task 응답의 필드이고, 괄호 안은 그 값을 만드는
+CUBRID 유틸리티나 엔진의 값입니다. `cubrid statdump` 항목은 `cubrid statdump` 출력에 나오는 이름입니다.
+
 ### CMS / 수집기
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_cms_up` | gauge | - | CUBRID Manager Server가 응답하는지 (항상 1). |
-| `cubrid_cms_info` | gauge | version, engine_version, engine_build | CUBRID Manager Server와 엔진 버전 (항상 1). |
-| `cubrid_server_version_info` | gauge | version, build, release | getenv task의 CUBRID 서버 버전 (`CUBRIDVER`, cubrid_rel), 항상 1. |
-| `cubrid_cms_start_time_seconds` | gauge | - | cub_manager의 메트릭 모듈이 시작한 시각 (unix 시간). |
-| `cubrid_cms_metrics_scrapes_total` | counter | - | /metrics가 처리한 요청 수. |
-| `cubrid_cms_metrics_auth_failures_total` | counter | - | 인증 실패로 거절한 /metrics 요청 수. |
-| `cubrid_cms_metrics_interval_seconds` | gauge | - | cms_metrics_interval 값. |
-| `cubrid_cms_metrics_snapshot_ready` | gauge | - | 시작 후 수집을 한 번이라도 마쳤는지. |
-| `cubrid_cms_metrics_snapshot_age_seconds` | gauge | - | 제공 중인 스냅샷의 나이. |
-| `cubrid_cms_metrics_snapshot_stale` | gauge | - | 스냅샷이 너무 오래되어(수집이 멈춤) 내보내지 않는지. 이때는 cubrid_cms_* 메트릭만 나감. |
-| `cubrid_cms_metrics_collector_running_seconds` | gauge | collector | 수집 스레드가 실행 중인 수집기가 돌고 있는 시간 (실행 중일 때만). |
-| `cubrid_cms_metrics_last_collect_timestamp_seconds` | gauge | - | 스냅샷을 만든 시각 (unix 시간). |
-| `cubrid_cms_metrics_collector_duration_seconds` | gauge | collector | 수집기의 마지막 실행에 걸린 시간. |
-| `cubrid_cms_metrics_collector_success` | gauge | collector | 수집기의 마지막 실행이 성공했는지. |
-| `cubrid_cms_metrics_collector_errors_total` | counter | collector | 수집기가 실패한 횟수. |
-| `cubrid_cms_metrics_lockevent_bytes_read_total` | counter | db | 잠금 이벤트 수집기가 읽은 이벤트 로그 바이트 수. |
-| `cubrid_cms_metrics_lockevent_rotations_total` | counter | db | 잠금 이벤트 수집기가 따라간 이벤트 로그 로테이션(.bak으로) 횟수. |
-| `cubrid_cms_metrics_lockevent_caught_up` | gauge | db | 잠금 이벤트 수집기가 이벤트 로그를 끝까지 한 번 읽었는지 (그 전에는 그 데이터베이스의 cubrid_event_*가 없음). |
-| `cubrid_cms_metrics_collect_duration_seconds` | gauge | - | 마지막 수집 주기에 걸린 시간. |
-| `cubrid_cms_metrics_collect_cycles_total` | counter | - | 실행한 수집 주기 수. |
-| `cubrid_cms_metrics_space_last_collect_timestamp_seconds` | gauge | - | 볼륨(space) 메트릭을 마지막으로 수집한 시각 (unix 시간). |
-| `cubrid_cms_metrics_plandump_last_collect_timestamp_seconds` | gauge | - | plandump 메트릭을 마지막으로 수집한 시각 (unix 시간). |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_cms_up` | gauge | - | CUBRID Manager Server가 응답하는지 (항상 1). | cub_manager 내부 (항상 1) |
+| `cubrid_cms_info` | gauge | version, engine_version, engine_build | CUBRID Manager Server와 엔진 버전 (항상 1). | CMS 빌드 번호, 엔진 버전은 시작할 때 읽은 `cubrid --version` |
+| `cubrid_server_version_info` | gauge | version, build, release | getenv task의 CUBRID 서버 버전 (`CUBRIDVER`, cubrid_rel), 항상 1. | `getenv` task: `CUBRIDVER` (`cubrid_rel` 출력) |
+| `cubrid_cms_start_time_seconds` | gauge | - | cub_manager의 메트릭 모듈이 시작한 시각 (unix 시간). | cub_manager 내부 (metrics 모듈 시작 시각) |
+| `cubrid_cms_metrics_scrapes_total` | counter | - | /metrics가 처리한 요청 수. | cub_manager 내부 (/metrics 요청 수) |
+| `cubrid_cms_metrics_auth_failures_total` | counter | - | 인증 실패로 거절한 /metrics 요청 수. | cub_manager 내부 (거절한 요청 수) |
+| `cubrid_cms_metrics_interval_seconds` | gauge | - | cms_metrics_interval 값. | `cm.conf`: `cms_metrics_interval` |
+| `cubrid_cms_metrics_snapshot_ready` | gauge | - | 시작 후 수집을 한 번이라도 마쳤는지. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_snapshot_age_seconds` | gauge | - | 제공 중인 스냅샷의 나이. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_snapshot_stale` | gauge | - | 스냅샷이 너무 오래되어(수집이 멈춤) 내보내지 않는지. 이때는 cubrid_cms_* 메트릭만 나감. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_collector_running_seconds` | gauge | collector | 수집 스레드가 실행 중인 수집기가 돌고 있는 시간 (실행 중일 때만). | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_last_collect_timestamp_seconds` | gauge | - | 스냅샷을 만든 시각 (unix 시간). | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_collector_duration_seconds` | gauge | collector | 수집기의 마지막 실행에 걸린 시간. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_collector_success` | gauge | collector | 수집기의 마지막 실행이 성공했는지. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_collector_errors_total` | counter | collector | 수집기가 실패한 횟수. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_lockevent_bytes_read_total` | counter | db | 잠금 이벤트 수집기가 읽은 이벤트 로그 바이트 수. | `$CUBRID/log/server/<db>_latest.event`에서 읽은 바이트 |
+| `cubrid_cms_metrics_lockevent_rotations_total` | counter | db | 잠금 이벤트 수집기가 따라간 이벤트 로그 로테이션(.bak으로) 횟수. | 수집기가 본 이벤트 로그의 `.bak` 로테이션 |
+| `cubrid_cms_metrics_lockevent_caught_up` | gauge | db | 잠금 이벤트 수집기가 이벤트 로그를 끝까지 한 번 읽었는지 (그 전에는 그 데이터베이스의 cubrid_event_*가 없음). | 이벤트 로그를 끝까지 읽었는지 |
+| `cubrid_cms_metrics_collect_duration_seconds` | gauge | - | 마지막 수집 주기에 걸린 시간. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_collect_cycles_total` | counter | - | 실행한 수집 주기 수. | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_space_last_collect_timestamp_seconds` | gauge | - | 볼륨(space) 메트릭을 마지막으로 수집한 시각 (unix 시간). | cub_manager 내부 (수집 스레드) |
+| `cubrid_cms_metrics_plandump_last_collect_timestamp_seconds` | gauge | - | plandump 메트릭을 마지막으로 수집한 시각 (unix 시간). | cub_manager 내부 (수집 스레드) |
 
 ### 호스트
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_host_cpu_seconds_total` | counter | mode | 호스트가 모드별로 쓴 CPU 시간. |
-| `cubrid_host_boot_time_seconds` | gauge | - | 호스트 부팅 시각 (unix 시간). |
-| `cubrid_host_procs_running` | gauge | - | 호스트에서 실행 가능한 프로세스 수. |
-| `cubrid_host_cpus` | gauge | - | 호스트의 논리 CPU 수. |
-| `cubrid_host_load1` | gauge | - | 호스트의 1분 load average. |
-| `cubrid_host_load5` | gauge | - | 호스트의 5분 load average. |
-| `cubrid_host_load15` | gauge | - | 호스트의 15분 load average. |
-| `cubrid_host_memory_total_bytes` | gauge | - | 호스트의 전체 물리 메모리. |
-| `cubrid_host_memory_free_bytes` | gauge | - | 호스트의 여유 물리 메모리. |
-| `cubrid_host_memory_available_bytes` | gauge | - | 새 작업에 쓸 수 있는 물리 메모리 (MemAvailable). |
-| `cubrid_host_memory_buffers_bytes` | gauge | - | 블록 장치 버퍼에 쓰인 메모리. |
-| `cubrid_host_memory_cached_bytes` | gauge | - | 페이지 캐시에 쓰인 메모리. |
-| `cubrid_host_swap_total_bytes` | gauge | - | 호스트의 전체 스왑 공간. |
-| `cubrid_host_swap_free_bytes` | gauge | - | 호스트의 여유 스왑 공간. |
-| `cubrid_host_uptime_seconds` | gauge | - | 호스트 가동 시간. |
-| `cubrid_host_filesystem_size_bytes` | gauge | mountpoint, device, fstype | 파일 시스템 크기. |
-| `cubrid_host_filesystem_free_bytes` | gauge | mountpoint, device, fstype | 파일 시스템 여유 공간 (예약 블록 포함). |
-| `cubrid_host_filesystem_avail_bytes` | gauge | mountpoint, device, fstype | root가 아닌 사용자가 쓸 수 있는 파일 시스템 공간. |
-| `cubrid_host_filesystem_files` | gauge | mountpoint, device, fstype | 파일 시스템의 inode 수. |
-| `cubrid_host_filesystem_files_free` | gauge | mountpoint, device, fstype | 파일 시스템의 여유 inode 수. |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_host_cpu_seconds_total` | counter | mode | 호스트가 모드별로 쓴 CPU 시간. | `/proc/stat`의 `cpu` 줄: user, nice, system, idle, iowait, irq, softirq, steal (tick ÷ `CLK_TCK`) |
+| `cubrid_host_boot_time_seconds` | gauge | - | 호스트 부팅 시각 (unix 시간). | `/proc/stat` `btime` |
+| `cubrid_host_procs_running` | gauge | - | 호스트에서 실행 가능한 프로세스 수. | `/proc/stat` `procs_running` |
+| `cubrid_host_cpus` | gauge | - | 호스트의 논리 CPU 수. | `/proc/stat`의 `cpuN` 줄 수 |
+| `cubrid_host_load1` | gauge | - | 호스트의 1분 load average. | `/proc/loadavg` 첫째 값 |
+| `cubrid_host_load5` | gauge | - | 호스트의 5분 load average. | `/proc/loadavg` 둘째 값 |
+| `cubrid_host_load15` | gauge | - | 호스트의 15분 load average. | `/proc/loadavg` 셋째 값 |
+| `cubrid_host_memory_total_bytes` | gauge | - | 호스트의 전체 물리 메모리. | `/proc/meminfo` `MemTotal` (kB × 1024) |
+| `cubrid_host_memory_free_bytes` | gauge | - | 호스트의 여유 물리 메모리. | `/proc/meminfo` `MemFree` (kB × 1024) |
+| `cubrid_host_memory_available_bytes` | gauge | - | 새 작업에 쓸 수 있는 물리 메모리 (MemAvailable). | `/proc/meminfo` `MemAvailable` (kB × 1024) |
+| `cubrid_host_memory_buffers_bytes` | gauge | - | 블록 장치 버퍼에 쓰인 메모리. | `/proc/meminfo` `Buffers` (kB × 1024) |
+| `cubrid_host_memory_cached_bytes` | gauge | - | 페이지 캐시에 쓰인 메모리. | `/proc/meminfo` `Cached` (kB × 1024) |
+| `cubrid_host_swap_total_bytes` | gauge | - | 호스트의 전체 스왑 공간. | `/proc/meminfo` `SwapTotal` (kB × 1024) |
+| `cubrid_host_swap_free_bytes` | gauge | - | 호스트의 여유 스왑 공간. | `/proc/meminfo` `SwapFree` (kB × 1024) |
+| `cubrid_host_uptime_seconds` | gauge | - | 호스트 가동 시간. | `/proc/uptime` 첫째 값 |
+| `cubrid_host_filesystem_size_bytes` | gauge | mountpoint, device, fstype | 파일 시스템 크기. | `/proc/mounts`의 마운트 지점에 `statvfs ()`: `f_blocks × f_frsize` |
+| `cubrid_host_filesystem_free_bytes` | gauge | mountpoint, device, fstype | 파일 시스템 여유 공간 (예약 블록 포함). | `/proc/mounts`의 마운트 지점에 `statvfs ()`: `f_bfree × f_frsize` |
+| `cubrid_host_filesystem_avail_bytes` | gauge | mountpoint, device, fstype | root가 아닌 사용자가 쓸 수 있는 파일 시스템 공간. | `/proc/mounts`의 마운트 지점에 `statvfs ()`: `f_bavail × f_frsize` |
+| `cubrid_host_filesystem_files` | gauge | mountpoint, device, fstype | 파일 시스템의 inode 수. | `/proc/mounts`의 마운트 지점에 `statvfs ()`: `f_files` |
+| `cubrid_host_filesystem_files_free` | gauge | mountpoint, device, fstype | 파일 시스템의 여유 inode 수. | `/proc/mounts`의 마운트 지점에 `statvfs ()`: `f_ffree` |
 
 ### 데이터베이스: 상태와 서버 프로세스
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_db_up` | gauge | db | 데이터베이스 서버가 실행 중인지 (1) 아닌지 (0). |
-| `cubrid_db_ha_mode` | gauge | db | 데이터베이스가 HA 모드로 실행되는지 (1) 아닌지 (0): heartbeat가 그 서버를 실행 중인지 (heartbeatlist). |
-| `cubrid_databases` | gauge | state | 상태별 데이터베이스 수. |
-| `cubrid_db_server_cpu_seconds_total` | counter | db, mode | 데이터베이스 서버 프로세스가 쓴 CPU 시간. |
-| `cubrid_db_server_resident_memory_bytes` | gauge | db | 데이터베이스 서버 프로세스의 상주 메모리 크기. |
-| `cubrid_db_server_virtual_memory_bytes` | gauge | db | 데이터베이스 서버 프로세스의 가상 메모리 크기. |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_db_up` | gauge | db | 데이터베이스 서버가 실행 중인지 (1) 아닌지 (0). | `startinfo` task: `databases.txt`의 DB(`dblist`)가 `activelist`(`cubrid server status`)에 있는지 |
+| `cubrid_db_ha_mode` | gauge | db | 데이터베이스가 HA 모드로 실행되는지 (1) 아닌지 (0): heartbeat가 그 서버를 실행 중인지 (heartbeatlist). | `heartbeatlist` task: `cubrid heartbeat list`에 그 DB의 서버가 있는지 |
+| `cubrid_databases` | gauge | state | 상태별 데이터베이스 수. | `startinfo` task: `dblist`(registered, `databases.txt`)와 `activelist`(active)의 개수 |
+| `cubrid_db_server_cpu_seconds_total` | counter | db, mode | 데이터베이스 서버 프로세스가 쓴 CPU 시간. | `getdbprocstat` task: `cpu_user`, `cpu_kernel` = `/proc/<cub_server pid>/stat`의 `utime`, `stime` (tick ÷ `CLK_TCK`) |
+| `cubrid_db_server_resident_memory_bytes` | gauge | db | 데이터베이스 서버 프로세스의 상주 메모리 크기. | `getdbprocstat` task: `mem_physical` = `/proc/<cub_server pid>/statm`의 resident × 페이지 크기 |
+| `cubrid_db_server_virtual_memory_bytes` | gauge | db | 데이터베이스 서버 프로세스의 가상 메모리 크기. | `getdbprocstat` task: `mem_virtual` = `/proc/<cub_server pid>/statm`의 size × 페이지 크기 |
 
 ### 데이터베이스: 공간과 볼륨
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_dbspace_page_size_bytes` | gauge | db | 데이터베이스의 데이터 페이지 크기. |
-| `cubrid_dbspace_log_page_size_bytes` | gauge | db | 데이터베이스의 로그 페이지 크기. |
-| `cubrid_dbspace_total_bytes` | gauge | db, type, purpose | 볼륨 종류·용도별 데이터베이스 전체 공간. |
-| `cubrid_dbspace_used_bytes` | gauge | db, type, purpose | 볼륨 종류·용도별 데이터베이스 사용 공간. |
-| `cubrid_dbspace_free_bytes` | gauge | db, type, purpose | 볼륨 종류·용도별 데이터베이스 여유 공간. |
-| `cubrid_dbspace_volumes` | gauge | db, type, purpose | 볼륨 종류·용도별 볼륨 수. |
-| `cubrid_dbspace_volume_total_bytes` | gauge | db, volume, volid, type, purpose | 볼륨의 전체 크기. |
-| `cubrid_dbspace_volume_used_bytes` | gauge | db, volume, volid, type, purpose | 볼륨의 사용 크기. |
-| `cubrid_dbspace_volume_free_bytes` | gauge | db, volume, volid, type, purpose | 볼륨의 여유 크기. |
-| `cubrid_dbspace_log_volume_bytes` | gauge | db, volume, type | 로그 볼륨(active 또는 archive)의 크기. |
-| `cubrid_dbspace_archive_logs` | gauge | db | 보관 로그 볼륨 수 (임시 보관 로그 포함). |
-| `cubrid_dbspace_files` | gauge | db, data_type | 데이터 종류별 파일 수. |
-| `cubrid_dbspace_file_space_bytes` | gauge | db, data_type, kind | 데이터 종류·구분별 파일 공간. |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_dbspace_page_size_bytes` | gauge | db | 데이터베이스의 데이터 페이지 크기. | `dbspaceinfo` task (`cubrid spacedb`): `pagesize` |
+| `cubrid_dbspace_log_page_size_bytes` | gauge | db | 데이터베이스의 로그 페이지 크기. | `dbspaceinfo` task (`cubrid spacedb`): `logpagesize` |
+| `cubrid_dbspace_total_bytes` | gauge | db, type, purpose | 볼륨 종류·용도별 데이터베이스 전체 공간. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo`의 `total_size`(페이지) × `pagesize` |
+| `cubrid_dbspace_used_bytes` | gauge | db, type, purpose | 볼륨 종류·용도별 데이터베이스 사용 공간. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo`의 `used_size`(페이지) × `pagesize` |
+| `cubrid_dbspace_free_bytes` | gauge | db, type, purpose | 볼륨 종류·용도별 데이터베이스 여유 공간. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo`의 `free_size`(페이지) × `pagesize` |
+| `cubrid_dbspace_volumes` | gauge | db, type, purpose | 볼륨 종류·용도별 볼륨 수. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo`의 `volume_count` |
+| `cubrid_dbspace_volume_total_bytes` | gauge | db, volume, volid, type, purpose | 볼륨의 전체 크기. | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo`의 `totalpage` × `pagesize` |
+| `cubrid_dbspace_volume_used_bytes` | gauge | db, volume, volid, type, purpose | 볼륨의 사용 크기. | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo`의 `usedpage` × `pagesize` |
+| `cubrid_dbspace_volume_free_bytes` | gauge | db, volume, volid, type, purpose | 볼륨의 여유 크기. | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo`의 `freepage` × `pagesize` |
+| `cubrid_dbspace_log_volume_bytes` | gauge | db, volume, type | 로그 볼륨(active 또는 archive)의 크기. | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo`의 `totalpage` × `logpagesize` (`Active_log`, `Archive_log` 타입) |
+| `cubrid_dbspace_archive_logs` | gauge | db | 보관 로그 볼륨 수 (임시 보관 로그 포함). | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo`의 `Archive_log` 볼륨 수 |
+| `cubrid_dbspace_files` | gauge | db, data_type | 데이터 종류별 파일 수. | `dbspaceinfo` task (`cubrid spacedb`): `fileinfo`의 `file_count` |
+| `cubrid_dbspace_file_space_bytes` | gauge | db, data_type, kind | 데이터 종류·구분별 파일 공간. | `dbspaceinfo` task (`cubrid spacedb`): `fileinfo`의 `used_size`, `file_table_size`, `reserved_size`, `total_size`(페이지) × `pagesize` |
 
 ### 데이터베이스: statdump
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_statdump_watcher_up` | gauge | db | 통계를 켜 두는 cubrid statdump가 실행 중인지. |
-| `cubrid_statdump_watcher_restarts_total` | counter | db | 통계를 켜 두는 cubrid statdump를 다시 시작한 횟수. |
-| `cubrid_statdump_success` | gauge | db | 데이터베이스의 statdump가 성공했는지. |
-| `cubrid_statdump_watch_start_time_seconds` | gauge | db | 데이터베이스의 통계 감시를 시작한 시각 (카운터는 감시하는 동안만 셈). |
-| `cubrid_statdump_transactions_total` | counter | db, result | 결과별 종료된 트랜잭션 수. |
-| `cubrid_statdump_savepoints_total` | counter | db | 저장점 수. |
-| `cubrid_statdump_transaction_interrupts_total` | counter | db | 중단된 트랜잭션 수. |
-| `cubrid_statdump_queries_total` | counter | db, type | 종류별 실행한 쿼리 수. |
-| `cubrid_statdump_query_scans_total` | counter | db, scan | 종류별 시작한 스캔 수. |
-| `cubrid_statdump_query_joins_total` | counter | db, join | 종류별 실행한 조인 수. |
-| `cubrid_statdump_holdable_cursors` | gauge | db | holdable 커서 수. |
-| `cubrid_statdump_page_fetches_total` | counter | db | 데이터 페이지 fetch 수 (논리 읽기). |
-| `cubrid_statdump_page_dirties_total` | counter | db | dirty가 된 데이터 페이지 수. |
-| `cubrid_statdump_page_io_total` | counter | db, op | 연산별 데이터 페이지 물리 I/O 수. |
-| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | 직전 수집 이후 데이터 페이지 버퍼 적중률 (0..1): 그 구간의 (fetches - ioreads) / fetches. fetch가 없던 구간은 내보내지 않음. |
-| `cubrid_statdump_file_io_total` | counter | db, op | 연산별 파일 I/O 수. |
-| `cubrid_statdump_file_pages_total` | counter | db, op | 할당·해제된 파일 페이지 수. |
-| `cubrid_statdump_log_page_io_total` | counter | db, op | 연산별 로그 페이지 물리 I/O 수. |
-| `cubrid_statdump_log_append_records_total` | counter | db | 추가된 로그 레코드 수. |
-| `cubrid_statdump_log_archives_total` | counter | db | 만들어진 보관 로그 수. |
-| `cubrid_statdump_log_wals_total` | counter | db | WAL(write-ahead logging) 때문에 강제된 로그 flush 수. |
-| `cubrid_statdump_locks_acquired_total` | counter | db, target | 대상별 획득한 잠금 수. |
-| `cubrid_statdump_locks_converted_total` | counter | db, target | 대상별 변환된 잠금 수. |
-| `cubrid_statdump_locks_rerequested_total` | counter | db, target | 대상별 재요청된 잠금 수. |
-| `cubrid_statdump_lock_waits_total` | counter | db, target | 대상별 기다려야 했던 잠금 요청 수. |
-| `cubrid_statdump_btree_ops_total` | counter | db, op | 종류별 B-tree 연산 수. |
-| `cubrid_statdump_sort_pages_total` | counter | db, kind | 종류별 정렬 페이지 수. |
-| `cubrid_statdump_network_requests_total` | counter | db | 서버가 받은 클라이언트 요청 수. |
-| `cubrid_statdump_plan_cache_hit_ratio` | gauge | db | 직전 수집 이후 XASL plan cache의 lookup 대비 hit 비율 (0..1). lookup이 없던 구간은 내보내지 않음. |
-| `cubrid_statdump_plan_cache_total` | counter | db, event | 쿼리 계획 캐시 이벤트 수. |
-| `cubrid_statdump_ha_replication_delay_seconds` | gauge | db | HA 복제 지연. |
-| `cubrid_statdump_prior_lsa_list_size` | gauge | db | prior LSA 리스트의 크기. |
-| `cubrid_statdump` | untyped | db, stat | 따로 이름 붙은 메트릭이 없는 statdump task 항목 (카운터는 감시하는 동안 누적). `cms_metrics_statdump_raw=YES`일 때만. |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_statdump_watcher_up` | gauge | db | 통계를 켜 두는 cubrid statdump가 실행 중인지. | `start_statdump` task: `cubrid statdump -i`의 pid가 살아 있는지 (`/proc/<pid>/cmdline`) |
+| `cubrid_statdump_watcher_restarts_total` | counter | db | 통계를 켜 두는 cubrid statdump를 다시 시작한 횟수. | `start_statdump` task: 새 pid를 본 횟수 |
+| `cubrid_statdump_success` | gauge | db | 데이터베이스의 statdump가 성공했는지. | `statdump` task(`cubrid statdump`) 응답 여부 |
+| `cubrid_statdump_watch_start_time_seconds` | gauge | db | 데이터베이스의 통계 감시를 시작한 시각 (카운터는 감시하는 동안만 셈). | `start_statdump` task: 이 cub_manager가 statdump를 띄운 시각 |
+| `cubrid_statdump_transactions_total` | counter | db, result | 결과별 종료된 트랜잭션 수. | `cubrid statdump`: `Num_tran_commits` (commit), `Num_tran_rollbacks` (rollback) |
+| `cubrid_statdump_savepoints_total` | counter | db | 저장점 수. | `cubrid statdump`: `Num_tran_savepoints` |
+| `cubrid_statdump_transaction_interrupts_total` | counter | db | 중단된 트랜잭션 수. | `cubrid statdump`: `Num_tran_interrupts` |
+| `cubrid_statdump_queries_total` | counter | db, type | 종류별 실행한 쿼리 수. | `cubrid statdump`: `Num_query_selects` (select), `Num_query_inserts` (insert), `Num_query_updates` (update), `Num_query_deletes` (delete) |
+| `cubrid_statdump_query_scans_total` | counter | db, scan | 종류별 시작한 스캔 수. | `cubrid statdump`: `Num_query_sscans` (sequential), `Num_query_iscans` (index), `Num_query_lscans` (list) |
+| `cubrid_statdump_query_joins_total` | counter | db, join | 종류별 실행한 조인 수. | `cubrid statdump`: `Num_query_nljoins` (nested_loop), `Num_query_mjoins` (merge) |
+| `cubrid_statdump_holdable_cursors` | gauge | db | holdable 커서 수. | `cubrid statdump`: `Num_query_holdable_cursors` |
+| `cubrid_statdump_page_fetches_total` | counter | db | 데이터 페이지 fetch 수 (논리 읽기). | `cubrid statdump`: `Num_data_page_fetches` |
+| `cubrid_statdump_page_dirties_total` | counter | db | dirty가 된 데이터 페이지 수. | `cubrid statdump`: `Num_data_page_dirties` |
+| `cubrid_statdump_page_io_total` | counter | db, op | 연산별 데이터 페이지 물리 I/O 수. | `cubrid statdump`: `Num_data_page_ioreads` (read), `Num_data_page_iowrites` (write) |
+| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | 직전 수집 이후 데이터 페이지 버퍼 적중률 (0..1): 그 구간의 (fetches - ioreads) / fetches. fetch가 없던 구간은 내보내지 않음. | `cubrid statdump`: `Num_data_page_fetches`, `Num_data_page_ioreads` (두 수집 사이 증가분) |
+| `cubrid_statdump_file_io_total` | counter | db, op | 연산별 파일 I/O 수. | `cubrid statdump`: `Num_file_ioreads` (read), `Num_file_iowrites` (write), `Num_file_iosynches` (sync) |
+| `cubrid_statdump_file_pages_total` | counter | db, op | 할당·해제된 파일 페이지 수. | `cubrid statdump`: `Num_file_page_allocs` (alloc), `Num_file_page_deallocs` (dealloc) |
+| `cubrid_statdump_log_page_io_total` | counter | db, op | 연산별 로그 페이지 물리 I/O 수. | `cubrid statdump`: `Num_log_page_ioreads` (read), `Num_log_page_iowrites` (write) |
+| `cubrid_statdump_log_append_records_total` | counter | db | 추가된 로그 레코드 수. | `cubrid statdump`: `Num_log_append_records` |
+| `cubrid_statdump_log_archives_total` | counter | db | 만들어진 보관 로그 수. | `cubrid statdump`: `Num_log_archives` |
+| `cubrid_statdump_log_wals_total` | counter | db | WAL(write-ahead logging) 때문에 강제된 로그 flush 수. | `cubrid statdump`: `Num_log_wals` |
+| `cubrid_statdump_locks_acquired_total` | counter | db, target | 대상별 획득한 잠금 수. | `cubrid statdump`: `Num_page_locks_acquired` (page), `Num_object_locks_acquired` (object) |
+| `cubrid_statdump_locks_converted_total` | counter | db, target | 대상별 변환된 잠금 수. | `cubrid statdump`: `Num_page_locks_converted` (page), `Num_object_locks_converted` (object) |
+| `cubrid_statdump_locks_rerequested_total` | counter | db, target | 대상별 재요청된 잠금 수. | `cubrid statdump`: `Num_page_locks_re-requested` (page), `Num_object_locks_re-requested` (object) |
+| `cubrid_statdump_lock_waits_total` | counter | db, target | 대상별 기다려야 했던 잠금 요청 수. | `cubrid statdump`: `Num_page_locks_waits` (page), `Num_object_locks_waits` (object) |
+| `cubrid_statdump_btree_ops_total` | counter | db, op | 종류별 B-tree 연산 수. | `cubrid statdump`: `Num_btree_inserts` (insert), `Num_btree_deletes` (delete), `Num_btree_updates` (update), `Num_btree_splits` (split), `Num_btree_merges` (merge), `Num_btree_covered` (covered), `Num_btree_noncovered` (noncovered) |
+| `cubrid_statdump_sort_pages_total` | counter | db, kind | 종류별 정렬 페이지 수. | `cubrid statdump`: `Num_sort_io_pages` (io), `Num_sort_data_pages` (data) |
+| `cubrid_statdump_network_requests_total` | counter | db | 서버가 받은 클라이언트 요청 수. | `cubrid statdump`: `Num_network_requests` |
+| `cubrid_statdump_plan_cache_hit_ratio` | gauge | db | 직전 수집 이후 XASL plan cache의 lookup 대비 hit 비율 (0..1). lookup이 없던 구간은 내보내지 않음. | `cubrid statdump`: `Num_plan_cache_hit` ÷ `Num_plan_cache_lookup` (두 수집 사이 증가분) |
+| `cubrid_statdump_plan_cache_total` | counter | db, event | 쿼리 계획 캐시 이벤트 수. | `cubrid statdump`: `Num_plan_cache_lookup` (lookup), `Num_plan_cache_hit` (hit), `Num_plan_cache_miss` (miss), `Num_plan_cache_add` (add), `Num_plan_cache_full` (full), `Num_plan_cache_delete` (delete) |
+| `cubrid_statdump_ha_replication_delay_seconds` | gauge | db | HA 복제 지연. | `cubrid statdump`: `Time_ha_replication_delay` |
+| `cubrid_statdump_prior_lsa_list_size` | gauge | db | prior LSA 리스트의 크기. | `cubrid statdump`: `Num_prior_lsa_list_size` |
+| `cubrid_statdump` | untyped | db, stat | 따로 이름 붙은 메트릭이 없는 statdump task 항목 (카운터는 감시하는 동안 누적). `cms_metrics_statdump_raw=YES`일 때만. | `cubrid statdump`: `stat` 라벨의 항목 (예: `num_file_creates` = `Num_file_creates`) |
 
 ### 데이터베이스: 트랜잭션
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_tranlist_long_transaction_threshold_seconds` | gauge | - | cms_metrics_long_transaction_time: 오래 걸린다고 볼 쿼리·트랜잭션 시간. |
-| `cubrid_tranlist_success` | gauge | db | 데이터베이스의 tranlist가 성공했는지. |
-| `cubrid_tranlist_transactions_active` | gauge | db | 데이터베이스의 트랜잭션 수(cubrid tranlist). 유틸리티와 HA 프로세스 포함. |
-| `cubrid_tranlist_transactions_by_program` | gauge | db, program | 클라이언트 프로그램별 트랜잭션 수. CAS는 브로커 이름 (최대 50개, 나머지는 "other"). |
-| `cubrid_tranlist_transactions_lock_waiting` | gauge | db | 잠금 보유자를 기다리는 트랜잭션 수. |
-| `cubrid_tranlist_transactions_long` | gauge | db, kind | 현재 쿼리(query) 또는 트랜잭션(transaction)이 기준보다 오래 실행 중인 트랜잭션 수. |
-| `cubrid_tranlist_transaction_longest_seconds` | gauge | db, kind | 트랜잭션 중 가장 긴 쿼리 시간(query)과 트랜잭션 시간(transaction). |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_tranlist_long_transaction_threshold_seconds` | gauge | - | cms_metrics_long_transaction_time: 오래 걸린다고 볼 쿼리·트랜잭션 시간. | `cm.conf`: `cms_metrics_long_transaction_time` |
+| `cubrid_tranlist_success` | gauge | db | 데이터베이스의 tranlist가 성공했는지. | `gettransactioninfo` task (`cubrid tranlist`) 응답 여부 |
+| `cubrid_tranlist_transactions_active` | gauge | db | 데이터베이스의 트랜잭션 수(cubrid tranlist). 유틸리티와 HA 프로세스 포함. | `gettransactioninfo` task (`cubrid tranlist`): 행 수 |
+| `cubrid_tranlist_transactions_by_program` | gauge | db, program | 클라이언트 프로그램별 트랜잭션 수. CAS는 브로커 이름 (최대 50개, 나머지는 "other"). | `gettransactioninfo` task (`cubrid tranlist`): `Program name`별 행 수 (`<broker>_cub_cas_<n>` → `<broker>`) |
+| `cubrid_tranlist_transactions_lock_waiting` | gauge | db | 잠금 보유자를 기다리는 트랜잭션 수. | `gettransactioninfo` task (`cubrid tranlist`): `Wait for lock holder`가 -1이 아닌 행 수 |
+| `cubrid_tranlist_transactions_long` | gauge | db, kind | 현재 쿼리(query) 또는 트랜잭션(transaction)이 기준보다 오래 실행 중인 트랜잭션 수. | `gettransactioninfo` task (`cubrid tranlist`): `Query time`(query) / `Tran time`(transaction)이 기준을 넘는 행 수 |
+| `cubrid_tranlist_transaction_longest_seconds` | gauge | db, kind | 트랜잭션 중 가장 긴 쿼리 시간(query)과 트랜잭션 시간(transaction). | `gettransactioninfo` task (`cubrid tranlist`): 가장 큰 `Query time`(query) / `Tran time`(transaction) |
 
 ### 데이터베이스: 잠금 이벤트
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_event_deadlocks_total` | counter | db | 서버 시작 이후 데드락 희생자 수. 이벤트 로그의 DEADLOCK 항목에서 셈. |
-| `cubrid_event_lock_timeouts_total` | counter | db | 서버 시작 이후 잠금 타임아웃 수. 이벤트 로그의 LOCK_TIMEOUT 항목에서 셈. |
-| `cubrid_event_deadlock_last_timestamp_seconds` | gauge | db | 마지막 데드락 희생자가 선택된 시각 (unix 시간). |
-| `cubrid_event_lock_timeout_last_timestamp_seconds` | gauge | db | 마지막 잠금 타임아웃이 일어난 시각 (unix 시간). |
-| `cubrid_event_deadlocks_by_table_total` | counter | db, table | 희생자가 기다리던 잠금의 테이블별 데드락 희생자 수 (cms_metrics_lock_event_labels가 TABLE 또는 ALL). |
-| `cubrid_event_deadlocks_by_program_total` | counter | db, program | 클라이언트 프로그램별 데드락 희생자 수. CAS는 브로커 이름 (PROGRAM 또는 ALL). |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_event_deadlocks_total` | counter | db | 서버 시작 이후 데드락 희생자 수. 이벤트 로그의 DEADLOCK 항목에서 셈. | `$CUBRID/log/server/<db>_latest.event`: `DEADLOCK` 항목 수 |
+| `cubrid_event_lock_timeouts_total` | counter | db | 서버 시작 이후 잠금 타임아웃 수. 이벤트 로그의 LOCK_TIMEOUT 항목에서 셈. | `$CUBRID/log/server/<db>_latest.event`: `LOCK_TIMEOUT` 항목 수 |
+| `cubrid_event_deadlock_last_timestamp_seconds` | gauge | db | 마지막 데드락 희생자가 선택된 시각 (unix 시간). | `$CUBRID/log/server/<db>_latest.event`: 마지막 `DEADLOCK` 항목의 시각 |
+| `cubrid_event_lock_timeout_last_timestamp_seconds` | gauge | db | 마지막 잠금 타임아웃이 일어난 시각 (unix 시간). | `$CUBRID/log/server/<db>_latest.event`: 마지막 `LOCK_TIMEOUT` 항목의 시각 |
+| `cubrid_event_deadlocks_by_table_total` | counter | db, table | 희생자가 기다리던 잠금의 테이블별 데드락 희생자 수 (cms_metrics_lock_event_labels가 TABLE 또는 ALL). | `$CUBRID/log/server/<db>_latest.event`: 희생자(`(Deadlock Victim)`)의 `lock:` 줄의 `table=` |
+| `cubrid_event_deadlocks_by_program_total` | counter | db, program | 클라이언트 프로그램별 데드락 희생자 수. CAS는 브로커 이름 (PROGRAM 또는 ALL). | `$CUBRID/log/server/<db>_latest.event`: 희생자의 `client:` 줄의 프로그램 |
 
 ### 데이터베이스: plandump
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_plandump_success` | gauge | db | 데이터베이스의 plandump가 성공했는지. |
-| `cubrid_plandump_xasl_cache_hit_ratio` | gauge | db | 서버 시작 이후 XASL cache의 lookup 대비 hit 비율, cubrid plandump 기준 (0..1). |
-| `cubrid_plandump_filter_cache_hit_ratio` | gauge | db | 서버 시작 이후 filter predicate cache의 lookup 대비 entry hit 비율, cubrid plandump 기준 (0..1). |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_plandump_success` | gauge | db | 데이터베이스의 plandump가 성공했는지. | `plandump` task(`cubrid plandump`) 응답 여부 |
+| `cubrid_plandump_xasl_cache_hit_ratio` | gauge | db | 서버 시작 이후 XASL cache의 lookup 대비 hit 비율, cubrid plandump 기준 (0..1). | `cubrid plandump`의 `XASL cache` 절: `Hits` ÷ `Lookups` |
+| `cubrid_plandump_filter_cache_hit_ratio` | gauge | db | 서버 시작 이후 filter predicate cache의 lookup 대비 entry hit 비율, cubrid plandump 기준 (0..1). | `cubrid plandump`의 `Filter predicate cache` 절: `Entry Hits` ÷ `Lookups` |
 
 ### HA
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_ha_enabled` | gauge | - | 이 호스트에서 CUBRID HA(heartbeat)가 실행 중인지. |
-| `cubrid_ha_local_node` | gauge | node, state | HA 그룹에서 이 호스트와 그 상태 (해당 값에 1). |
-| `cubrid_ha_is_master` | gauge | - | 이 호스트가 HA 마스터 노드인지. |
-| `cubrid_ha_node_state` | gauge | node, state | 이 호스트에서 본 각 HA 노드의 상태 (해당 값에 1). |
-| `cubrid_ha_node_priority` | gauge | node | HA 노드의 우선순위 (1이 가장 높음). |
-| `cubrid_ha_process_pid` | gauge | type, db, source | HA 프로세스(server, copylogdb, applylogdb)의 pid. |
-| `cubrid_ha_process_state` | gauge | type, db, source, state | cub_master에 등록된 HA 프로세스의 상태 (해당 값에 1). |
-| `cubrid_ha_server_state` | gauge | db, state | 로컬 데이터베이스 서버의 HA 상태 (해당 값에 1). |
-| `cubrid_ha_applyinfo_success` | gauge | db, source | 복사된 로그에 대한 마지막 applyinfo가 성공했는지. |
-| `cubrid_ha_log_eof_pageid` | gauge | db, source, log | 로그 끝의 페이지 ID: 복사된 로그(copied)와 원본 서버(active). |
-| `cubrid_ha_copy_delay_pages` | gauge | db, source | 원본 서버의 로그 중 아직 복사하지 않은 페이지 수. |
-| `cubrid_ha_copy_delay_seconds` | gauge | db, source | 로그 복사의 추정 지연 (없으면 0). |
-| `cubrid_ha_apply_delay_pages` | gauge | db, source | 복사된 로그 중 아직 반영하지 않은 페이지 수. |
-| `cubrid_ha_apply_delay_seconds` | gauge | db, source | 복사된 로그 반영의 추정 지연 (없으면 0). |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_ha_enabled` | gauge | - | 이 호스트에서 CUBRID HA(heartbeat)가 실행 중인지. | `heartbeatlist` task (`cubrid heartbeat list`)가 현재 노드를 돌려주는지 |
+| `cubrid_ha_local_node` | gauge | node, state | HA 그룹에서 이 호스트와 그 상태 (해당 값에 1). | `heartbeatlist` task (`cubrid heartbeat list`): `currentnode`, `currentnodestate` |
+| `cubrid_ha_is_master` | gauge | - | 이 호스트가 HA 마스터 노드인지. | `heartbeatlist` task (`cubrid heartbeat list`): `currentnodestate`가 `master`인지 |
+| `cubrid_ha_node_state` | gauge | node, state | 이 호스트에서 본 각 HA 노드의 상태 (해당 값에 1). | `heartbeatlist` task (`cubrid heartbeat list`): 노드 목록의 `hostname`, `state` |
+| `cubrid_ha_node_priority` | gauge | node | HA 노드의 우선순위 (1이 가장 높음). | `heartbeatlist` task (`cubrid heartbeat list`): 노드 목록의 `priority` |
+| `cubrid_ha_process_pid` | gauge | type, db, source | HA 프로세스(server, copylogdb, applylogdb)의 pid. | `heartbeatlist` task (`cubrid heartbeat list`): server, copylogdb, applylogdb 프로세스의 `pid` |
+| `cubrid_ha_process_state` | gauge | type, db, source, state | cub_master에 등록된 HA 프로세스의 상태 (해당 값에 1). | `heartbeatlist` task (`cubrid heartbeat list`): 프로세스의 `state` (cub_master에 등록된 상태) |
+| `cubrid_ha_server_state` | gauge | db, state | 로컬 데이터베이스 서버의 HA 상태 (해당 값에 1). | `heartbeatlist` task (`cubrid heartbeat list`): server `state`의 `_and_` 뒷부분 (`registered_and_active` → `active`) |
+| `cubrid_ha_applyinfo_success` | gauge | db, source | 복사된 로그에 대한 마지막 applyinfo가 성공했는지. | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`) 응답 여부 |
+| `cubrid_ha_log_eof_pageid` | gauge | db, source, log | 로그 끝의 페이지 ID: 복사된 로그(copied)와 원본 서버(active). | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Copied Active Info.`(copied), `Active Info.`(active)의 `EOF LSA` 페이지 번호 |
+| `cubrid_ha_copy_delay_pages` | gauge | db, source | 원본 서버의 로그 중 아직 복사하지 않은 페이지 수. | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Copying Active Log`의 `Delayed log page count` |
+| `cubrid_ha_copy_delay_seconds` | gauge | db, source | 로그 복사의 추정 지연 (없으면 0). | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Copying Active Log`의 `Estimated Delay` |
+| `cubrid_ha_apply_delay_pages` | gauge | db, source | 복사된 로그 중 아직 반영하지 않은 페이지 수. | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Applying Copied Log`의 `Delayed log page count` |
+| `cubrid_ha_apply_delay_seconds` | gauge | db, source | 복사된 로그 반영의 추정 지연 (없으면 0). | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Applying Copied Log`의 `Estimated Delay` |
 
 ### 브로커
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_broker_service_up` | gauge | - | CUBRID 브로커 서비스가 실행 중인지. |
-| `cubrid_brokers` | gauge | - | 설정된 브로커 수. |
-| `cubrid_broker_info` | gauge | broker, type, access_mode | 브로커 정보 (항상 1). 상태는 `cubrid_broker_up`. 브로커가 꺼져 있는 동안 access_mode는 마지막으로 알던 값. |
-| `cubrid_broker_up` | gauge | broker | 브로커가 실행 중인지 (1) 아닌지 (0). |
-| `cubrid_broker_port` | gauge | broker | 브로커의 수신 포트. |
-| `cubrid_broker_cas` | gauge | broker | 브로커의 CAS 프로세스 수. |
-| `cubrid_broker_job_queue` | gauge | broker | 브로커의 작업 큐에서 기다리는 요청 수. |
-| `cubrid_broker_threads` | gauge | broker | 브로커 프로세스의 스레드 수 (`/proc/<pid>/stat`). |
-| `cubrid_broker_cpu_percent` | gauge | broker | 이전 수집 이후 브로커 프로세스의 CPU 사용률. CPU 하나 기준 백분율 (두 번째 수집부터). |
-| `cubrid_broker_transactions_total` | counter | broker | 브로커의 CAS가 처리한 트랜잭션 수. |
-| `cubrid_broker_queries_total` | counter | broker | 브로커의 CAS가 처리한 쿼리 수. |
-| `cubrid_broker_long_transactions_total` | counter | broker | LONG_TRANSACTION_TIME보다 오래 걸린 트랜잭션 수. |
-| `cubrid_broker_long_queries_total` | counter | broker | LONG_QUERY_TIME보다 오래 걸린 쿼리 수. |
-| `cubrid_broker_error_queries_total` | counter | broker | 실패한 쿼리 수. |
-| `cubrid_broker_long_query_threshold_seconds` | gauge | broker | 브로커의 LONG_QUERY_TIME. |
-| `cubrid_broker_long_transaction_threshold_seconds` | gauge | broker | 브로커의 LONG_TRANSACTION_TIME. |
-| `cubrid_broker_cas_by_status` | gauge | broker, status | 상태별 브로커의 CAS 수. |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_broker_service_up` | gauge | - | CUBRID 브로커 서비스가 실행 중인지. | `getbrokersinfo` task (브로커 공유 메모리): `brokerstatus`가 `ON`인지 |
+| `cubrid_brokers` | gauge | - | 설정된 브로커 수. | `getbrokersinfo` task (브로커 공유 메모리): `broker` 항목 수 |
+| `cubrid_broker_info` | gauge | broker, type, access_mode | 브로커 정보 (항상 1). 상태는 `cubrid_broker_up`. 브로커가 꺼져 있는 동안 access_mode는 마지막으로 알던 값. | `getbrokersinfo` task (브로커 공유 메모리): `name`, `type`, `access_mode` (`cubrid_broker.conf`의 `ACCESS_MODE`) |
+| `cubrid_broker_up` | gauge | broker | 브로커가 실행 중인지 (1) 아닌지 (0). | `getbrokersinfo` task (브로커 공유 메모리): `state`가 `OFF`가 아닌지 |
+| `cubrid_broker_port` | gauge | broker | 브로커의 수신 포트. | `getbrokersinfo` task (broker shared memory): `port` (`BROKER_PORT`) |
+| `cubrid_broker_cas` | gauge | broker | 브로커의 CAS 프로세스 수. | `getbrokersinfo` task (브로커 공유 메모리): `as` (실행 중인 CAS 수, `appl_server_num`) |
+| `cubrid_broker_job_queue` | gauge | broker | 브로커의 작업 큐에서 기다리는 요청 수. | `getbrokersinfo` task (브로커 공유 메모리): `jq` (job queue 길이) |
+| `cubrid_broker_threads` | gauge | broker | 브로커 프로세스의 스레드 수 (`/proc/<pid>/stat`). | `/proc/<broker pid>/stat`의 `num_threads` (pid는 `getbrokersinfo`) |
+| `cubrid_broker_cpu_percent` | gauge | broker | 이전 수집 이후 브로커 프로세스의 CPU 사용률. CPU 하나 기준 백분율 (두 번째 수집부터). | `/proc/<broker pid>/stat`의 `utime` + `stime`, 두 수집 사이 증가분 |
+| `cubrid_broker_transactions_total` | counter | broker | 브로커의 CAS가 처리한 트랜잭션 수. | `getbrokersinfo` task (브로커 공유 메모리): `tran` = 브로커 CAS들의 `num_transactions_processed` 합 |
+| `cubrid_broker_queries_total` | counter | broker | 브로커의 CAS가 처리한 쿼리 수. | `getbrokersinfo` task (브로커 공유 메모리): `query` = 브로커 CAS들의 `num_queries_processed` 합 |
+| `cubrid_broker_long_transactions_total` | counter | broker | LONG_TRANSACTION_TIME보다 오래 걸린 트랜잭션 수. | `getbrokersinfo` task (브로커 공유 메모리): `long_tran` = 브로커 CAS들의 `num_long_transactions` 합 |
+| `cubrid_broker_long_queries_total` | counter | broker | LONG_QUERY_TIME보다 오래 걸린 쿼리 수. | `getbrokersinfo` task (브로커 공유 메모리): `long_query` = 브로커 CAS들의 `num_long_queries` 합 |
+| `cubrid_broker_error_queries_total` | counter | broker | 실패한 쿼리 수. | `getbrokersinfo` task (브로커 공유 메모리): `error_query` = 브로커 CAS들의 `num_error_queries` 합 |
+| `cubrid_broker_long_query_threshold_seconds` | gauge | broker | 브로커의 LONG_QUERY_TIME. | `getbrokersinfo` task (broker shared memory): `long_query_time` (`LONG_QUERY_TIME`) |
+| `cubrid_broker_long_transaction_threshold_seconds` | gauge | broker | 브로커의 LONG_TRANSACTION_TIME. | `getbrokersinfo` task (broker shared memory): `long_tran_time` (`LONG_TRANSACTION_TIME`) |
+| `cubrid_broker_cas_by_status` | gauge | broker, status | 상태별 브로커의 CAS 수. | `getbrokerstatus` task: `as_status`별 CAS 수 |
 
 ### CAS
 
 `cms_metrics_cas=NO`이면 나오지 않습니다.
 
-| 메트릭 | 타입 | 라벨 | 설명 |
-|---|---|---|---|
-| `cubrid_cas_status` | gauge | broker, cas | CAS의 상태: 1 IDLE, 2 BUSY, 3 CLIENT_WAIT, 4 CLOSE_WAIT, 5 RESTART, 0 그 밖. |
-| `cubrid_cas_transactions_total` | counter | broker, cas | CAS가 처리한 트랜잭션 수. |
-| `cubrid_cas_queries_total` | counter | broker, cas | CAS가 처리한 쿼리 수. |
-| `cubrid_cas_error_queries_total` | counter | broker, cas | CAS에서 실패한 쿼리 수. |
-| `cubrid_cas_long_queries_total` | counter | broker, cas | CAS의 장시간 쿼리 수. |
-| `cubrid_cas_long_transactions_total` | counter | broker, cas | CAS의 장시간 트랜잭션 수. |
-| `cubrid_cas_cpu_percent` | gauge | broker, cas | 이전 수집 이후 CAS 프로세스의 CPU 사용률. CPU 하나 기준 백분율 (두 번째 수집부터). |
-| `cubrid_cas_memory_bytes` | gauge | broker, cas | CAS의 프로세스 크기. |
+| 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
+|---|---|---|---|---|
+| `cubrid_cas_status` | gauge | broker, cas | CAS의 상태: 1 IDLE, 2 BUSY, 3 CLIENT_WAIT, 4 CLOSE_WAIT, 5 RESTART, 0 그 밖. | `getbrokerstatus` task (브로커 공유 메모리의 CAS): `as_status` (`IDLE`, `BUSY`, `CLIENT WAIT`, `CLOSE WAIT`, `RESTART`) |
+| `cubrid_cas_transactions_total` | counter | broker, cas | CAS가 처리한 트랜잭션 수. | `getbrokerstatus` task (브로커 공유 메모리의 CAS): `as_num_tran` (`num_transactions_processed`) |
+| `cubrid_cas_queries_total` | counter | broker, cas | CAS가 처리한 쿼리 수. | `getbrokerstatus` task (브로커 공유 메모리의 CAS): `as_num_query` (`num_queries_processed`) |
+| `cubrid_cas_error_queries_total` | counter | broker, cas | CAS에서 실패한 쿼리 수. | `getbrokerstatus` task (브로커 공유 메모리의 CAS): `as_error_query` (`num_error_queries`) |
+| `cubrid_cas_long_queries_total` | counter | broker, cas | CAS의 장시간 쿼리 수. | `getbrokerstatus` task (브로커 공유 메모리의 CAS): `as_long_query` (`num_long_queries`) |
+| `cubrid_cas_long_transactions_total` | counter | broker, cas | CAS의 장시간 트랜잭션 수. | `getbrokerstatus` task (브로커 공유 메모리의 CAS): `as_long_tran` (`num_long_transactions`) |
+| `cubrid_cas_cpu_percent` | gauge | broker, cas | 이전 수집 이후 CAS 프로세스의 CPU 사용률. CPU 하나 기준 백분율 (두 번째 수집부터). | `/proc/<CAS pid>/stat`의 `utime` + `stime`, 두 수집 사이 증가분 (pid는 `as_pid`) |
+| `cubrid_cas_memory_bytes` | gauge | broker, cas | CAS의 프로세스 크기. | `getbrokerstatus` task (브로커 공유 메모리의 CAS): `as_psize` (kB × 1024) |

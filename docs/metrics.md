@@ -296,208 +296,212 @@ of their own below (22 of its 76, named as the task names them, e.g. `num_file_c
 are also exported as `cubrid_statdump{db, stat}` (untyped; `num_*` items are cumulative
 counters). Items the engine does not print read 0.
 
+The **CUBRID value** column names what a metric reads: after a task name, the field of its
+response; in parentheses, the CUBRID utility or engine value behind it. `cubrid statdump`
+items are named as `cubrid statdump` prints them.
+
 ### CMS / collector
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_cms_up` | gauge | - | Whether the CUBRID Manager Server answers (always 1). |
-| `cubrid_cms_info` | gauge | version, engine_version, engine_build | CUBRID Manager Server and engine versions (always 1). |
-| `cubrid_server_version_info` | gauge | version, build, release | CUBRID server version from the getenv task (`CUBRIDVER`, cubrid_rel), always 1. |
-| `cubrid_cms_start_time_seconds` | gauge | - | When the metrics module of cub_manager started, in unix time. |
-| `cubrid_cms_metrics_scrapes_total` | counter | - | Requests served by /metrics. |
-| `cubrid_cms_metrics_auth_failures_total` | counter | - | Requests to /metrics refused for authentication. |
-| `cubrid_cms_metrics_interval_seconds` | gauge | - | cms_metrics_interval. |
-| `cubrid_cms_metrics_snapshot_ready` | gauge | - | Whether a collection has completed since the start. |
-| `cubrid_cms_metrics_snapshot_age_seconds` | gauge | - | Age of the served snapshot. |
-| `cubrid_cms_metrics_snapshot_stale` | gauge | - | Whether the snapshot is too old to serve (collection stuck); then only cubrid_cms_* metrics are served. |
-| `cubrid_cms_metrics_collector_running_seconds` | gauge | collector | How long the collector the collection thread is in has been running (only while one runs). |
-| `cubrid_cms_metrics_last_collect_timestamp_seconds` | gauge | - | When the snapshot was made, in unix time. |
-| `cubrid_cms_metrics_collector_duration_seconds` | gauge | collector | Time taken by the last run of the collector. |
-| `cubrid_cms_metrics_collector_success` | gauge | collector | Whether the last run of the collector succeeded. |
-| `cubrid_cms_metrics_collector_errors_total` | counter | collector | Failed runs of the collector. |
-| `cubrid_cms_metrics_lockevent_bytes_read_total` | counter | db | Bytes of the event log read by the lock event collector. |
-| `cubrid_cms_metrics_lockevent_rotations_total` | counter | db | Rotations of the event log (to .bak) the lock event collector followed. |
-| `cubrid_cms_metrics_lockevent_caught_up` | gauge | db | Whether the lock event collector has read the event log to its end once (until then no cubrid_event_* for the database). |
-| `cubrid_cms_metrics_collect_duration_seconds` | gauge | - | Time taken by the last collection cycle. |
-| `cubrid_cms_metrics_collect_cycles_total` | counter | - | Collection cycles run. |
-| `cubrid_cms_metrics_space_last_collect_timestamp_seconds` | gauge | - | When the volume (space) metrics were last collected, in unix time. |
-| `cubrid_cms_metrics_plandump_last_collect_timestamp_seconds` | gauge | - | When the plandump metrics were last collected, in unix time. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_cms_up` | gauge | - | Whether the CUBRID Manager Server answers (always 1). | cub_manager itself (always 1) |
+| `cubrid_cms_info` | gauge | version, engine_version, engine_build | CUBRID Manager Server and engine versions (always 1). | CMS build number; engine version from `cubrid --version` read at start |
+| `cubrid_server_version_info` | gauge | version, build, release | CUBRID server version from the getenv task (`CUBRIDVER`, cubrid_rel), always 1. | `getenv` task: `CUBRIDVER` (output of `cubrid_rel`) |
+| `cubrid_cms_start_time_seconds` | gauge | - | When the metrics module of cub_manager started, in unix time. | cub_manager itself (start of the metrics module) |
+| `cubrid_cms_metrics_scrapes_total` | counter | - | Requests served by /metrics. | cub_manager itself (requests to /metrics) |
+| `cubrid_cms_metrics_auth_failures_total` | counter | - | Requests to /metrics refused for authentication. | cub_manager itself (refused requests) |
+| `cubrid_cms_metrics_interval_seconds` | gauge | - | cms_metrics_interval. | `cm.conf`: `cms_metrics_interval` |
+| `cubrid_cms_metrics_snapshot_ready` | gauge | - | Whether a collection has completed since the start. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_snapshot_age_seconds` | gauge | - | Age of the served snapshot. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_snapshot_stale` | gauge | - | Whether the snapshot is too old to serve (collection stuck); then only cubrid_cms_* metrics are served. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_collector_running_seconds` | gauge | collector | How long the collector the collection thread is in has been running (only while one runs). | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_last_collect_timestamp_seconds` | gauge | - | When the snapshot was made, in unix time. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_collector_duration_seconds` | gauge | collector | Time taken by the last run of the collector. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_collector_success` | gauge | collector | Whether the last run of the collector succeeded. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_collector_errors_total` | counter | collector | Failed runs of the collector. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_lockevent_bytes_read_total` | counter | db | Bytes of the event log read by the lock event collector. | bytes read from `$CUBRID/log/server/<db>_latest.event` |
+| `cubrid_cms_metrics_lockevent_rotations_total` | counter | db | Rotations of the event log (to .bak) the lock event collector followed. | rotations of the event log to `.bak` seen by the collector |
+| `cubrid_cms_metrics_lockevent_caught_up` | gauge | db | Whether the lock event collector has read the event log to its end once (until then no cubrid_event_* for the database). | whether the event log was read to its end |
+| `cubrid_cms_metrics_collect_duration_seconds` | gauge | - | Time taken by the last collection cycle. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_collect_cycles_total` | counter | - | Collection cycles run. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_space_last_collect_timestamp_seconds` | gauge | - | When the volume (space) metrics were last collected, in unix time. | cub_manager itself (collector thread) |
+| `cubrid_cms_metrics_plandump_last_collect_timestamp_seconds` | gauge | - | When the plandump metrics were last collected, in unix time. | cub_manager itself (collector thread) |
 
 ### Host
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_host_cpu_seconds_total` | counter | mode | CPU time of the host spent in each mode. |
-| `cubrid_host_boot_time_seconds` | gauge | - | Boot time of the host, in unix time. |
-| `cubrid_host_procs_running` | gauge | - | Number of runnable processes on the host. |
-| `cubrid_host_cpus` | gauge | - | Number of logical CPUs of the host. |
-| `cubrid_host_load1` | gauge | - | 1-minute load average of the host. |
-| `cubrid_host_load5` | gauge | - | 5-minute load average of the host. |
-| `cubrid_host_load15` | gauge | - | 15-minute load average of the host. |
-| `cubrid_host_memory_total_bytes` | gauge | - | Total physical memory of the host. |
-| `cubrid_host_memory_free_bytes` | gauge | - | Free physical memory of the host. |
-| `cubrid_host_memory_available_bytes` | gauge | - | Physical memory available for new work (MemAvailable). |
-| `cubrid_host_memory_buffers_bytes` | gauge | - | Memory used for block device buffers. |
-| `cubrid_host_memory_cached_bytes` | gauge | - | Memory used for the page cache. |
-| `cubrid_host_swap_total_bytes` | gauge | - | Total swap space of the host. |
-| `cubrid_host_swap_free_bytes` | gauge | - | Free swap space of the host. |
-| `cubrid_host_uptime_seconds` | gauge | - | Uptime of the host. |
-| `cubrid_host_filesystem_size_bytes` | gauge | mountpoint, device, fstype | Size of the file system. |
-| `cubrid_host_filesystem_free_bytes` | gauge | mountpoint, device, fstype | Free space of the file system (including reserved blocks). |
-| `cubrid_host_filesystem_avail_bytes` | gauge | mountpoint, device, fstype | Space of the file system available to non-root users. |
-| `cubrid_host_filesystem_files` | gauge | mountpoint, device, fstype | Number of inodes of the file system. |
-| `cubrid_host_filesystem_files_free` | gauge | mountpoint, device, fstype | Number of free inodes of the file system. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_host_cpu_seconds_total` | counter | mode | CPU time of the host spent in each mode. | `/proc/stat` `cpu` line: user, nice, system, idle, iowait, irq, softirq, steal (ticks / `CLK_TCK`) |
+| `cubrid_host_boot_time_seconds` | gauge | - | Boot time of the host, in unix time. | `/proc/stat` `btime` |
+| `cubrid_host_procs_running` | gauge | - | Number of runnable processes on the host. | `/proc/stat` `procs_running` |
+| `cubrid_host_cpus` | gauge | - | Number of logical CPUs of the host. | `/proc/stat`: number of `cpuN` lines |
+| `cubrid_host_load1` | gauge | - | 1-minute load average of the host. | `/proc/loadavg` (1st field) |
+| `cubrid_host_load5` | gauge | - | 5-minute load average of the host. | `/proc/loadavg` (2nd field) |
+| `cubrid_host_load15` | gauge | - | 15-minute load average of the host. | `/proc/loadavg` (3rd field) |
+| `cubrid_host_memory_total_bytes` | gauge | - | Total physical memory of the host. | `/proc/meminfo` `MemTotal` (kB × 1024) |
+| `cubrid_host_memory_free_bytes` | gauge | - | Free physical memory of the host. | `/proc/meminfo` `MemFree` (kB × 1024) |
+| `cubrid_host_memory_available_bytes` | gauge | - | Physical memory available for new work (MemAvailable). | `/proc/meminfo` `MemAvailable` (kB × 1024) |
+| `cubrid_host_memory_buffers_bytes` | gauge | - | Memory used for block device buffers. | `/proc/meminfo` `Buffers` (kB × 1024) |
+| `cubrid_host_memory_cached_bytes` | gauge | - | Memory used for the page cache. | `/proc/meminfo` `Cached` (kB × 1024) |
+| `cubrid_host_swap_total_bytes` | gauge | - | Total swap space of the host. | `/proc/meminfo` `SwapTotal` (kB × 1024) |
+| `cubrid_host_swap_free_bytes` | gauge | - | Free swap space of the host. | `/proc/meminfo` `SwapFree` (kB × 1024) |
+| `cubrid_host_uptime_seconds` | gauge | - | Uptime of the host. | `/proc/uptime` (1st field) |
+| `cubrid_host_filesystem_size_bytes` | gauge | mountpoint, device, fstype | Size of the file system. | `statvfs ()` of the mount points of `/proc/mounts`: `f_blocks × f_frsize` |
+| `cubrid_host_filesystem_free_bytes` | gauge | mountpoint, device, fstype | Free space of the file system (including reserved blocks). | `statvfs ()` of the mount points of `/proc/mounts`: `f_bfree × f_frsize` |
+| `cubrid_host_filesystem_avail_bytes` | gauge | mountpoint, device, fstype | Space of the file system available to non-root users. | `statvfs ()` of the mount points of `/proc/mounts`: `f_bavail × f_frsize` |
+| `cubrid_host_filesystem_files` | gauge | mountpoint, device, fstype | Number of inodes of the file system. | `statvfs ()` of the mount points of `/proc/mounts`: `f_files` |
+| `cubrid_host_filesystem_files_free` | gauge | mountpoint, device, fstype | Number of free inodes of the file system. | `statvfs ()` of the mount points of `/proc/mounts`: `f_ffree` |
 
 ### Database: state and server process
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_db_up` | gauge | db | Whether the database server is running (1) or not (0). |
-| `cubrid_db_ha_mode` | gauge | db | Whether the database runs in HA mode (1) or not (0): heartbeat runs its server (heartbeatlist). |
-| `cubrid_databases` | gauge | state | Number of databases by state. |
-| `cubrid_db_server_cpu_seconds_total` | counter | db, mode | CPU time used by the database server process (getdbprocstat). |
-| `cubrid_db_server_resident_memory_bytes` | gauge | db | Resident memory size of the database server process. |
-| `cubrid_db_server_virtual_memory_bytes` | gauge | db | Virtual memory size of the database server process. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_db_up` | gauge | db | Whether the database server is running (1) or not (0). | `startinfo` task: the database of `databases.txt` (`dblist`) is in `activelist` (`cubrid server status`) |
+| `cubrid_db_ha_mode` | gauge | db | Whether the database runs in HA mode (1) or not (0): heartbeat runs its server (heartbeatlist). | `heartbeatlist` task: the database has a server in `cubrid heartbeat list` |
+| `cubrid_databases` | gauge | state | Number of databases by state. | `startinfo` task: `dblist` (registered, `databases.txt`) and `activelist` (active) |
+| `cubrid_db_server_cpu_seconds_total` | counter | db, mode | CPU time used by the database server process (getdbprocstat). | `getdbprocstat` task: `cpu_user`, `cpu_kernel` = `utime`, `stime` of `/proc/<cub_server pid>/stat` (ticks / `CLK_TCK`) |
+| `cubrid_db_server_resident_memory_bytes` | gauge | db | Resident memory size of the database server process. | `getdbprocstat` task: `mem_physical` = resident of `/proc/<cub_server pid>/statm` × page size |
+| `cubrid_db_server_virtual_memory_bytes` | gauge | db | Virtual memory size of the database server process. | `getdbprocstat` task: `mem_virtual` = size of `/proc/<cub_server pid>/statm` × page size |
 
 ### Database: space and volumes
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_dbspace_page_size_bytes` | gauge | db | Data page size of the database. |
-| `cubrid_dbspace_log_page_size_bytes` | gauge | db | Log page size of the database. |
-| `cubrid_dbspace_total_bytes` | gauge | db, type, purpose | Total space of the database, by volume type and purpose. |
-| `cubrid_dbspace_used_bytes` | gauge | db, type, purpose | Used space of the database, by volume type and purpose. |
-| `cubrid_dbspace_free_bytes` | gauge | db, type, purpose | Free space of the database, by volume type and purpose. |
-| `cubrid_dbspace_volumes` | gauge | db, type, purpose | Number of volumes, by volume type and purpose. |
-| `cubrid_dbspace_volume_total_bytes` | gauge | db, volume, volid, type, purpose | Total size of the volume. |
-| `cubrid_dbspace_volume_used_bytes` | gauge | db, volume, volid, type, purpose | Used size of the volume. |
-| `cubrid_dbspace_volume_free_bytes` | gauge | db, volume, volid, type, purpose | Free size of the volume. |
-| `cubrid_dbspace_log_volume_bytes` | gauge | db, volume, type | Size of the log volume (active or archive). |
-| `cubrid_dbspace_archive_logs` | gauge | db | Number of archive log volumes (including the temporary one). |
-| `cubrid_dbspace_files` | gauge | db, data_type | Number of files, by data type. |
-| `cubrid_dbspace_file_space_bytes` | gauge | db, data_type, kind | Space of the files, by data type and kind. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_dbspace_page_size_bytes` | gauge | db | Data page size of the database. | `dbspaceinfo` task (`cubrid spacedb`): `pagesize` |
+| `cubrid_dbspace_log_page_size_bytes` | gauge | db | Log page size of the database. | `dbspaceinfo` task (`cubrid spacedb`): `logpagesize` |
+| `cubrid_dbspace_total_bytes` | gauge | db, type, purpose | Total space of the database, by volume type and purpose. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo` `total_size` (pages) × `pagesize` |
+| `cubrid_dbspace_used_bytes` | gauge | db, type, purpose | Used space of the database, by volume type and purpose. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo` `used_size` (pages) × `pagesize` |
+| `cubrid_dbspace_free_bytes` | gauge | db, type, purpose | Free space of the database, by volume type and purpose. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo` `free_size` (pages) × `pagesize` |
+| `cubrid_dbspace_volumes` | gauge | db, type, purpose | Number of volumes, by volume type and purpose. | `dbspaceinfo` task (`cubrid spacedb`): `dbinfo` `volume_count` |
+| `cubrid_dbspace_volume_total_bytes` | gauge | db, volume, volid, type, purpose | Total size of the volume. | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo` `totalpage` × `pagesize` |
+| `cubrid_dbspace_volume_used_bytes` | gauge | db, volume, volid, type, purpose | Used size of the volume. | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo` `usedpage` × `pagesize` |
+| `cubrid_dbspace_volume_free_bytes` | gauge | db, volume, volid, type, purpose | Free size of the volume. | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo` `freepage` × `pagesize` |
+| `cubrid_dbspace_log_volume_bytes` | gauge | db, volume, type | Size of the log volume (active or archive). | `dbspaceinfo` task (`cubrid spacedb`): `spaceinfo` `totalpage` × `logpagesize` (types `Active_log`, `Archive_log`) |
+| `cubrid_dbspace_archive_logs` | gauge | db | Number of archive log volumes (including the temporary one). | `dbspaceinfo` task (`cubrid spacedb`): number of `Archive_log` volumes in `spaceinfo` |
+| `cubrid_dbspace_files` | gauge | db, data_type | Number of files, by data type. | `dbspaceinfo` task (`cubrid spacedb`): `fileinfo` `file_count` |
+| `cubrid_dbspace_file_space_bytes` | gauge | db, data_type, kind | Space of the files, by data type and kind. | `dbspaceinfo` task (`cubrid spacedb`): `fileinfo` `used_size`, `file_table_size`, `reserved_size`, `total_size` (pages) × `pagesize` |
 
 ### Database: statdump
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_statdump_watcher_up` | gauge | db | Whether the cubrid statdump that keeps the statistics on runs. |
-| `cubrid_statdump_watcher_restarts_total` | counter | db | Times the cubrid statdump that keeps the statistics on was started again. |
-| `cubrid_statdump_success` | gauge | db | Whether the statdump of the database succeeded. |
-| `cubrid_statdump_watch_start_time_seconds` | gauge | db | When the statistics watch of the database started (counters only count while watched). |
-| `cubrid_statdump_transactions_total` | counter | db, result | Transactions ended, by result. |
-| `cubrid_statdump_savepoints_total` | counter | db | Savepoints taken. |
-| `cubrid_statdump_transaction_interrupts_total` | counter | db | Interrupted transactions. |
-| `cubrid_statdump_queries_total` | counter | db, type | Queries executed, by type. |
-| `cubrid_statdump_query_scans_total` | counter | db, scan | Scans started, by kind. |
-| `cubrid_statdump_query_joins_total` | counter | db, join | Joins executed, by kind. |
-| `cubrid_statdump_holdable_cursors` | gauge | db | Holdable cursors. |
-| `cubrid_statdump_page_fetches_total` | counter | db | Data page fetches (logical reads). |
-| `cubrid_statdump_page_dirties_total` | counter | db | Data pages dirtied. |
-| `cubrid_statdump_page_io_total` | counter | db, op | Data page physical I/O, by operation. |
-| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | Data page buffer hit ratio since the previous collection (0..1): (fetches - ioreads) / fetches of the interval; absent for an interval without fetches. |
-| `cubrid_statdump_file_io_total` | counter | db, op | File I/O, by operation. |
-| `cubrid_statdump_file_pages_total` | counter | db, op | File pages allocated or deallocated. |
-| `cubrid_statdump_log_page_io_total` | counter | db, op | Log page physical I/O, by operation. |
-| `cubrid_statdump_log_append_records_total` | counter | db | Log records appended. |
-| `cubrid_statdump_log_archives_total` | counter | db | Log archives created. |
-| `cubrid_statdump_log_wals_total` | counter | db | Log flushes forced by write-ahead logging. |
-| `cubrid_statdump_locks_acquired_total` | counter | db, target | Locks acquired, by target. |
-| `cubrid_statdump_locks_converted_total` | counter | db, target | Locks converted, by target. |
-| `cubrid_statdump_locks_rerequested_total` | counter | db, target | Locks re-requested, by target. |
-| `cubrid_statdump_lock_waits_total` | counter | db, target | Lock requests that had to wait, by target. |
-| `cubrid_statdump_btree_ops_total` | counter | db, op | B-tree operations, by kind. |
-| `cubrid_statdump_sort_pages_total` | counter | db, kind | Sort pages, by kind. |
-| `cubrid_statdump_network_requests_total` | counter | db | Client requests received by the server. |
-| `cubrid_statdump_plan_cache_total` | counter | db, event | Query plan cache events. |
-| `cubrid_statdump_plan_cache_hit_ratio` | gauge | db | XASL plan cache hits per lookup since the previous collection (0..1); absent for an interval without lookups. |
-| `cubrid_statdump_ha_replication_delay_seconds` | gauge | db | HA replication delay. |
-| `cubrid_statdump_prior_lsa_list_size` | gauge | db | Size of the prior LSA list. |
-| `cubrid_statdump` | untyped | db, stat | Items of the statdump task without a metric of their own (counters are cumulative while watched). Only with `cms_metrics_statdump_raw=YES`. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_statdump_watcher_up` | gauge | db | Whether the cubrid statdump that keeps the statistics on runs. | `start_statdump` task: pid of the `cubrid statdump -i` alive (`/proc/<pid>/cmdline`) |
+| `cubrid_statdump_watcher_restarts_total` | counter | db | Times the cubrid statdump that keeps the statistics on was started again. | `start_statdump` task: times a new pid was seen |
+| `cubrid_statdump_success` | gauge | db | Whether the statdump of the database succeeded. | `statdump` task (`cubrid statdump`) answered |
+| `cubrid_statdump_watch_start_time_seconds` | gauge | db | When the statistics watch of the database started (counters only count while watched). | `start_statdump` task: when this cub_manager started the statdump |
+| `cubrid_statdump_transactions_total` | counter | db, result | Transactions ended, by result. | `cubrid statdump`: `Num_tran_commits` (commit), `Num_tran_rollbacks` (rollback) |
+| `cubrid_statdump_savepoints_total` | counter | db | Savepoints taken. | `cubrid statdump`: `Num_tran_savepoints` |
+| `cubrid_statdump_transaction_interrupts_total` | counter | db | Interrupted transactions. | `cubrid statdump`: `Num_tran_interrupts` |
+| `cubrid_statdump_queries_total` | counter | db, type | Queries executed, by type. | `cubrid statdump`: `Num_query_selects` (select), `Num_query_inserts` (insert), `Num_query_updates` (update), `Num_query_deletes` (delete) |
+| `cubrid_statdump_query_scans_total` | counter | db, scan | Scans started, by kind. | `cubrid statdump`: `Num_query_sscans` (sequential), `Num_query_iscans` (index), `Num_query_lscans` (list) |
+| `cubrid_statdump_query_joins_total` | counter | db, join | Joins executed, by kind. | `cubrid statdump`: `Num_query_nljoins` (nested_loop), `Num_query_mjoins` (merge) |
+| `cubrid_statdump_holdable_cursors` | gauge | db | Holdable cursors. | `cubrid statdump`: `Num_query_holdable_cursors` |
+| `cubrid_statdump_page_fetches_total` | counter | db | Data page fetches (logical reads). | `cubrid statdump`: `Num_data_page_fetches` |
+| `cubrid_statdump_page_dirties_total` | counter | db | Data pages dirtied. | `cubrid statdump`: `Num_data_page_dirties` |
+| `cubrid_statdump_page_io_total` | counter | db, op | Data page physical I/O, by operation. | `cubrid statdump`: `Num_data_page_ioreads` (read), `Num_data_page_iowrites` (write) |
+| `cubrid_statdump_page_buffer_hit_ratio` | gauge | db | Data page buffer hit ratio since the previous collection (0..1): (fetches - ioreads) / fetches of the interval; absent for an interval without fetches. | `cubrid statdump`: `Num_data_page_fetches`, `Num_data_page_ioreads` (increase between two collections) |
+| `cubrid_statdump_file_io_total` | counter | db, op | File I/O, by operation. | `cubrid statdump`: `Num_file_ioreads` (read), `Num_file_iowrites` (write), `Num_file_iosynches` (sync) |
+| `cubrid_statdump_file_pages_total` | counter | db, op | File pages allocated or deallocated. | `cubrid statdump`: `Num_file_page_allocs` (alloc), `Num_file_page_deallocs` (dealloc) |
+| `cubrid_statdump_log_page_io_total` | counter | db, op | Log page physical I/O, by operation. | `cubrid statdump`: `Num_log_page_ioreads` (read), `Num_log_page_iowrites` (write) |
+| `cubrid_statdump_log_append_records_total` | counter | db | Log records appended. | `cubrid statdump`: `Num_log_append_records` |
+| `cubrid_statdump_log_archives_total` | counter | db | Log archives created. | `cubrid statdump`: `Num_log_archives` |
+| `cubrid_statdump_log_wals_total` | counter | db | Log flushes forced by write-ahead logging. | `cubrid statdump`: `Num_log_wals` |
+| `cubrid_statdump_locks_acquired_total` | counter | db, target | Locks acquired, by target. | `cubrid statdump`: `Num_page_locks_acquired` (page), `Num_object_locks_acquired` (object) |
+| `cubrid_statdump_locks_converted_total` | counter | db, target | Locks converted, by target. | `cubrid statdump`: `Num_page_locks_converted` (page), `Num_object_locks_converted` (object) |
+| `cubrid_statdump_locks_rerequested_total` | counter | db, target | Locks re-requested, by target. | `cubrid statdump`: `Num_page_locks_re-requested` (page), `Num_object_locks_re-requested` (object) |
+| `cubrid_statdump_lock_waits_total` | counter | db, target | Lock requests that had to wait, by target. | `cubrid statdump`: `Num_page_locks_waits` (page), `Num_object_locks_waits` (object) |
+| `cubrid_statdump_btree_ops_total` | counter | db, op | B-tree operations, by kind. | `cubrid statdump`: `Num_btree_inserts` (insert), `Num_btree_deletes` (delete), `Num_btree_updates` (update), `Num_btree_splits` (split), `Num_btree_merges` (merge), `Num_btree_covered` (covered), `Num_btree_noncovered` (noncovered) |
+| `cubrid_statdump_sort_pages_total` | counter | db, kind | Sort pages, by kind. | `cubrid statdump`: `Num_sort_io_pages` (io), `Num_sort_data_pages` (data) |
+| `cubrid_statdump_network_requests_total` | counter | db | Client requests received by the server. | `cubrid statdump`: `Num_network_requests` |
+| `cubrid_statdump_plan_cache_total` | counter | db, event | Query plan cache events. | `cubrid statdump`: `Num_plan_cache_lookup` (lookup), `Num_plan_cache_hit` (hit), `Num_plan_cache_miss` (miss), `Num_plan_cache_add` (add), `Num_plan_cache_full` (full), `Num_plan_cache_delete` (delete) |
+| `cubrid_statdump_plan_cache_hit_ratio` | gauge | db | XASL plan cache hits per lookup since the previous collection (0..1); absent for an interval without lookups. | `cubrid statdump`: `Num_plan_cache_hit` / `Num_plan_cache_lookup` (increase between two collections) |
+| `cubrid_statdump_ha_replication_delay_seconds` | gauge | db | HA replication delay. | `cubrid statdump`: `Time_ha_replication_delay` |
+| `cubrid_statdump_prior_lsa_list_size` | gauge | db | Size of the prior LSA list. | `cubrid statdump`: `Num_prior_lsa_list_size` |
+| `cubrid_statdump` | untyped | db, stat | Items of the statdump task without a metric of their own (counters are cumulative while watched). Only with `cms_metrics_statdump_raw=YES`. | `cubrid statdump`: the item named by `stat` (e.g. `num_file_creates` = `Num_file_creates`) |
 
 ### Database: transactions
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_tranlist_long_transaction_threshold_seconds` | gauge | - | cms_metrics_long_transaction_time: query or transaction time counted as long. |
-| `cubrid_tranlist_success` | gauge | db | Whether the tranlist of the database succeeded. |
-| `cubrid_tranlist_transactions_active` | gauge | db | Transactions of the database (cubrid tranlist), including those of the utilities and HA processes. |
-| `cubrid_tranlist_transactions_by_program` | gauge | db, program | Transactions by client program, broker name for CAS (50 programs at most, then "other"). |
-| `cubrid_tranlist_transactions_lock_waiting` | gauge | db | Transactions waiting for a lock holder. |
-| `cubrid_tranlist_transactions_long` | gauge | db, kind | Transactions whose current query (query) or transaction (transaction) runs longer than the threshold. |
-| `cubrid_tranlist_transaction_longest_seconds` | gauge | db, kind | Longest query time (query) and transaction time (transaction) among the transactions. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_tranlist_long_transaction_threshold_seconds` | gauge | - | cms_metrics_long_transaction_time: query or transaction time counted as long. | `cm.conf`: `cms_metrics_long_transaction_time` |
+| `cubrid_tranlist_success` | gauge | db | Whether the tranlist of the database succeeded. | `gettransactioninfo` task (`cubrid tranlist`) answered |
+| `cubrid_tranlist_transactions_active` | gauge | db | Transactions of the database (cubrid tranlist), including those of the utilities and HA processes. | `gettransactioninfo` task (`cubrid tranlist`): number of rows |
+| `cubrid_tranlist_transactions_by_program` | gauge | db, program | Transactions by client program, broker name for CAS (50 programs at most, then "other"). | `gettransactioninfo` task (`cubrid tranlist`): rows by `Program name` (`<broker>_cub_cas_<n>` → `<broker>`) |
+| `cubrid_tranlist_transactions_lock_waiting` | gauge | db | Transactions waiting for a lock holder. | `gettransactioninfo` task (`cubrid tranlist`): rows whose `Wait for lock holder` is not -1 |
+| `cubrid_tranlist_transactions_long` | gauge | db, kind | Transactions whose current query (query) or transaction (transaction) runs longer than the threshold. | `gettransactioninfo` task (`cubrid tranlist`): rows whose `Query time` (query) / `Tran time` (transaction) exceeds the threshold |
+| `cubrid_tranlist_transaction_longest_seconds` | gauge | db, kind | Longest query time (query) and transaction time (transaction) among the transactions. | `gettransactioninfo` task (`cubrid tranlist`): largest `Query time` (query) / `Tran time` (transaction) |
 
 ### Database: lock events
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_event_deadlocks_total` | counter | db | Deadlock victims since the server started, from the DEADLOCK entries of the event log. |
-| `cubrid_event_lock_timeouts_total` | counter | db | Lock timeouts since the server started, from the LOCK_TIMEOUT entries of the event log. |
-| `cubrid_event_deadlock_last_timestamp_seconds` | gauge | db | When the last deadlock victim was chosen, in unix time. |
-| `cubrid_event_lock_timeout_last_timestamp_seconds` | gauge | db | When the last lock timeout happened, in unix time. |
-| `cubrid_event_deadlocks_by_table_total` | counter | db, table | Deadlock victims by the table of the lock the victim waited for (cms_metrics_lock_event_labels TABLE or ALL). |
-| `cubrid_event_deadlocks_by_program_total` | counter | db, program | Deadlock victims by client program, broker name for CAS (PROGRAM or ALL). |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_event_deadlocks_total` | counter | db | Deadlock victims since the server started, from the DEADLOCK entries of the event log. | `$CUBRID/log/server/<db>_latest.event`: `DEADLOCK` entries |
+| `cubrid_event_lock_timeouts_total` | counter | db | Lock timeouts since the server started, from the LOCK_TIMEOUT entries of the event log. | `$CUBRID/log/server/<db>_latest.event`: `LOCK_TIMEOUT` entries |
+| `cubrid_event_deadlock_last_timestamp_seconds` | gauge | db | When the last deadlock victim was chosen, in unix time. | `$CUBRID/log/server/<db>_latest.event`: time of the last `DEADLOCK` entry |
+| `cubrid_event_lock_timeout_last_timestamp_seconds` | gauge | db | When the last lock timeout happened, in unix time. | `$CUBRID/log/server/<db>_latest.event`: time of the last `LOCK_TIMEOUT` entry |
+| `cubrid_event_deadlocks_by_table_total` | counter | db, table | Deadlock victims by the table of the lock the victim waited for (cms_metrics_lock_event_labels TABLE or ALL). | `$CUBRID/log/server/<db>_latest.event`: `table=` of the `lock:` line of the victim (`(Deadlock Victim)`) |
+| `cubrid_event_deadlocks_by_program_total` | counter | db, program | Deadlock victims by client program, broker name for CAS (PROGRAM or ALL). | `$CUBRID/log/server/<db>_latest.event`: program of the `client:` line of the victim |
 
 ### Database: plandump
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_plandump_success` | gauge | db | Whether the plandump of the database succeeded. |
-| `cubrid_plandump_xasl_cache_hit_ratio` | gauge | db | XASL cache hits per lookup since the server started, from cubrid plandump (0..1). |
-| `cubrid_plandump_filter_cache_hit_ratio` | gauge | db | Filter predicate cache entry hits per lookup since the server started, from cubrid plandump (0..1). |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_plandump_success` | gauge | db | Whether the plandump of the database succeeded. | `plandump` task (`cubrid plandump`) answered |
+| `cubrid_plandump_xasl_cache_hit_ratio` | gauge | db | XASL cache hits per lookup since the server started, from cubrid plandump (0..1). | `cubrid plandump`, `XASL cache` section: `Hits` / `Lookups` |
+| `cubrid_plandump_filter_cache_hit_ratio` | gauge | db | Filter predicate cache entry hits per lookup since the server started, from cubrid plandump (0..1). | `cubrid plandump`, `Filter predicate cache` section: `Entry Hits` / `Lookups` |
 
 ### HA
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_ha_enabled` | gauge | - | Whether CUBRID HA (heartbeat) runs on this host. |
-| `cubrid_ha_local_node` | gauge | node, state | This host in the HA group, with its state (1 for it). |
-| `cubrid_ha_is_master` | gauge | - | Whether this host is the HA master node. |
-| `cubrid_ha_node_state` | gauge | node, state | State of each HA node as seen from this host (1 for it). |
-| `cubrid_ha_node_priority` | gauge | node | Priority of the HA node (1 is the highest). |
-| `cubrid_ha_process_pid` | gauge | type, db, source | Pid of the HA process (server, copylogdb, applylogdb). |
-| `cubrid_ha_process_state` | gauge | type, db, source, state | State of the HA process as registered in cub_master (1 for it). |
-| `cubrid_ha_server_state` | gauge | db, state | HA state of the local database server (1 for it). |
-| `cubrid_ha_applyinfo_success` | gauge | db, source | Whether the last applyinfo of the copied log succeeded. |
-| `cubrid_ha_log_eof_pageid` | gauge | db, source, log | Page id of the end of log: in the copied log (copied) and in the source server (active). |
-| `cubrid_ha_copy_delay_pages` | gauge | db, source | Log pages of the source server not yet copied. |
-| `cubrid_ha_copy_delay_seconds` | gauge | db, source | Estimated delay of copying the log (0 when none). |
-| `cubrid_ha_apply_delay_pages` | gauge | db, source | Copied log pages not yet applied. |
-| `cubrid_ha_apply_delay_seconds` | gauge | db, source | Estimated delay of applying the copied log (0 when none). |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_ha_enabled` | gauge | - | Whether CUBRID HA (heartbeat) runs on this host. | `heartbeatlist` task (`cubrid heartbeat list`) answers a current node |
+| `cubrid_ha_local_node` | gauge | node, state | This host in the HA group, with its state (1 for it). | `heartbeatlist` task (`cubrid heartbeat list`): `currentnode`, `currentnodestate` |
+| `cubrid_ha_is_master` | gauge | - | Whether this host is the HA master node. | `heartbeatlist` task (`cubrid heartbeat list`): `currentnodestate` is `master` |
+| `cubrid_ha_node_state` | gauge | node, state | State of each HA node as seen from this host (1 for it). | `heartbeatlist` task (`cubrid heartbeat list`): node list `hostname`, `state` |
+| `cubrid_ha_node_priority` | gauge | node | Priority of the HA node (1 is the highest). | `heartbeatlist` task (`cubrid heartbeat list`): node list `priority` |
+| `cubrid_ha_process_pid` | gauge | type, db, source | Pid of the HA process (server, copylogdb, applylogdb). | `heartbeatlist` task (`cubrid heartbeat list`): `pid` of the server, copylogdb and applylogdb processes |
+| `cubrid_ha_process_state` | gauge | type, db, source, state | State of the HA process as registered in cub_master (1 for it). | `heartbeatlist` task (`cubrid heartbeat list`): `state` of the processes (as registered in cub_master) |
+| `cubrid_ha_server_state` | gauge | db, state | HA state of the local database server (1 for it). | `heartbeatlist` task (`cubrid heartbeat list`): server `state` after `_and_` (`registered_and_active` → `active`) |
+| `cubrid_ha_applyinfo_success` | gauge | db, source | Whether the last applyinfo of the copied log succeeded. | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`) answered |
+| `cubrid_ha_log_eof_pageid` | gauge | db, source, log | Page id of the end of log: in the copied log (copied) and in the source server (active). | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `EOF LSA` page id of `Copied Active Info.` (copied) and `Active Info.` (active) |
+| `cubrid_ha_copy_delay_pages` | gauge | db, source | Log pages of the source server not yet copied. | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Copying Active Log`, `Delayed log page count` |
+| `cubrid_ha_copy_delay_seconds` | gauge | db, source | Estimated delay of copying the log (0 when none). | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Copying Active Log`, `Estimated Delay` |
+| `cubrid_ha_apply_delay_pages` | gauge | db, source | Copied log pages not yet applied. | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Applying Copied Log`, `Delayed log page count` |
+| `cubrid_ha_apply_delay_seconds` | gauge | db, source | Estimated delay of applying the copied log (0 when none). | `gethaapplyinfo` task (`cubrid applyinfo -L <copied log> -r <peer> -a <db>`): `Delay in Applying Copied Log`, `Estimated Delay` |
 
 ### Broker
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_broker_service_up` | gauge | - | Whether the CUBRID broker service is running. |
-| `cubrid_brokers` | gauge | - | Number of configured brokers. |
-| `cubrid_broker_info` | gauge | broker, type, access_mode | Broker information (always 1). The state is `cubrid_broker_up`; access_mode is the last one known while the broker is off. |
-| `cubrid_broker_up` | gauge | broker | Whether the broker is running (1) or not (0). |
-| `cubrid_broker_port` | gauge | broker | Listening port of the broker. |
-| `cubrid_broker_cas` | gauge | broker | Number of CAS processes of the broker. |
-| `cubrid_broker_job_queue` | gauge | broker | Requests waiting in the job queue of the broker. |
-| `cubrid_broker_threads` | gauge | broker | Threads of the broker process (`/proc/<pid>/stat`). |
-| `cubrid_broker_cpu_percent` | gauge | broker | CPU usage of the broker process since the previous collection, in percent of one CPU (from the second collection on). |
-| `cubrid_broker_transactions_total` | counter | broker | Transactions processed by the CAS of the broker. |
-| `cubrid_broker_queries_total` | counter | broker | Queries processed by the CAS of the broker. |
-| `cubrid_broker_long_transactions_total` | counter | broker | Transactions longer than LONG_TRANSACTION_TIME. |
-| `cubrid_broker_long_queries_total` | counter | broker | Queries longer than LONG_QUERY_TIME. |
-| `cubrid_broker_error_queries_total` | counter | broker | Queries that failed. |
-| `cubrid_broker_long_query_threshold_seconds` | gauge | broker | LONG_QUERY_TIME of the broker. |
-| `cubrid_broker_long_transaction_threshold_seconds` | gauge | broker | LONG_TRANSACTION_TIME of the broker. |
-| `cubrid_broker_cas_by_status` | gauge | broker, status | Number of CAS of the broker, by status. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_broker_service_up` | gauge | - | Whether the CUBRID broker service is running. | `getbrokersinfo` task (broker shared memory): `brokerstatus` is `ON` |
+| `cubrid_brokers` | gauge | - | Number of configured brokers. | `getbrokersinfo` task (broker shared memory): number of `broker` entries |
+| `cubrid_broker_info` | gauge | broker, type, access_mode | Broker information (always 1). The state is `cubrid_broker_up`; access_mode is the last one known while the broker is off. | `getbrokersinfo` task (broker shared memory): `name`, `type`, `access_mode` (`ACCESS_MODE` of `cubrid_broker.conf`) |
+| `cubrid_broker_up` | gauge | broker | Whether the broker is running (1) or not (0). | `getbrokersinfo` task (broker shared memory): `state` is not `OFF` |
+| `cubrid_broker_port` | gauge | broker | Listening port of the broker. | `getbrokersinfo` task (broker shared memory): `port` (`BROKER_PORT`) |
+| `cubrid_broker_cas` | gauge | broker | Number of CAS processes of the broker. | `getbrokersinfo` task (broker shared memory): `as` (running CAS, `appl_server_num`) |
+| `cubrid_broker_job_queue` | gauge | broker | Requests waiting in the job queue of the broker. | `getbrokersinfo` task (broker shared memory): `jq` (job queue length) |
+| `cubrid_broker_threads` | gauge | broker | Threads of the broker process (`/proc/<pid>/stat`). | `/proc/<broker pid>/stat`: `num_threads` (pid from `getbrokersinfo`) |
+| `cubrid_broker_cpu_percent` | gauge | broker | CPU usage of the broker process since the previous collection, in percent of one CPU (from the second collection on). | `/proc/<broker pid>/stat`: `utime` + `stime`, increase between two collections |
+| `cubrid_broker_transactions_total` | counter | broker | Transactions processed by the CAS of the broker. | `getbrokersinfo` task (broker shared memory): `tran` = sum over the CAS of the broker of `num_transactions_processed` |
+| `cubrid_broker_queries_total` | counter | broker | Queries processed by the CAS of the broker. | `getbrokersinfo` task (broker shared memory): `query` = sum over the CAS of the broker of `num_queries_processed` |
+| `cubrid_broker_long_transactions_total` | counter | broker | Transactions longer than LONG_TRANSACTION_TIME. | `getbrokersinfo` task (broker shared memory): `long_tran` = sum over the CAS of the broker of `num_long_transactions` |
+| `cubrid_broker_long_queries_total` | counter | broker | Queries longer than LONG_QUERY_TIME. | `getbrokersinfo` task (broker shared memory): `long_query` = sum over the CAS of the broker of `num_long_queries` |
+| `cubrid_broker_error_queries_total` | counter | broker | Queries that failed. | `getbrokersinfo` task (broker shared memory): `error_query` = sum over the CAS of the broker of `num_error_queries` |
+| `cubrid_broker_long_query_threshold_seconds` | gauge | broker | LONG_QUERY_TIME of the broker. | `getbrokersinfo` task (broker shared memory): `long_query_time` (`LONG_QUERY_TIME`) |
+| `cubrid_broker_long_transaction_threshold_seconds` | gauge | broker | LONG_TRANSACTION_TIME of the broker. | `getbrokersinfo` task (broker shared memory): `long_tran_time` (`LONG_TRANSACTION_TIME`) |
+| `cubrid_broker_cas_by_status` | gauge | broker, status | Number of CAS of the broker, by status. | `getbrokerstatus` task: CAS counted by `as_status` |
 
 ### CAS
 
 Not exported with `cms_metrics_cas=NO`.
 
-| Metric | Type | Labels | Description |
-|---|---|---|---|
-| `cubrid_cas_status` | gauge | broker, cas | Status of the CAS: 1 IDLE, 2 BUSY, 3 CLIENT_WAIT, 4 CLOSE_WAIT, 5 RESTART, 0 other. |
-| `cubrid_cas_transactions_total` | counter | broker, cas | Transactions processed by the CAS. |
-| `cubrid_cas_queries_total` | counter | broker, cas | Queries processed by the CAS. |
-| `cubrid_cas_error_queries_total` | counter | broker, cas | Queries of the CAS that failed. |
-| `cubrid_cas_long_queries_total` | counter | broker, cas | Long queries of the CAS. |
-| `cubrid_cas_long_transactions_total` | counter | broker, cas | Long transactions of the CAS. |
-| `cubrid_cas_cpu_percent` | gauge | broker, cas | CPU usage of the CAS process since the previous collection, in percent of one CPU (from the second collection on). |
-| `cubrid_cas_memory_bytes` | gauge | broker, cas | Process size of the CAS. |
+| Metric | Type | Labels | Description | CUBRID value |
+|---|---|---|---|---|
+| `cubrid_cas_status` | gauge | broker, cas | Status of the CAS: 1 IDLE, 2 BUSY, 3 CLIENT_WAIT, 4 CLOSE_WAIT, 5 RESTART, 0 other. | `getbrokerstatus` task (CAS in broker shared memory): `as_status` (`IDLE`, `BUSY`, `CLIENT WAIT`, `CLOSE WAIT`, `RESTART`) |
+| `cubrid_cas_transactions_total` | counter | broker, cas | Transactions processed by the CAS. | `getbrokerstatus` task (CAS in broker shared memory): `as_num_tran` (`num_transactions_processed`) |
+| `cubrid_cas_queries_total` | counter | broker, cas | Queries processed by the CAS. | `getbrokerstatus` task (CAS in broker shared memory): `as_num_query` (`num_queries_processed`) |
+| `cubrid_cas_error_queries_total` | counter | broker, cas | Queries of the CAS that failed. | `getbrokerstatus` task (CAS in broker shared memory): `as_error_query` (`num_error_queries`) |
+| `cubrid_cas_long_queries_total` | counter | broker, cas | Long queries of the CAS. | `getbrokerstatus` task (CAS in broker shared memory): `as_long_query` (`num_long_queries`) |
+| `cubrid_cas_long_transactions_total` | counter | broker, cas | Long transactions of the CAS. | `getbrokerstatus` task (CAS in broker shared memory): `as_long_tran` (`num_long_transactions`) |
+| `cubrid_cas_cpu_percent` | gauge | broker, cas | CPU usage of the CAS process since the previous collection, in percent of one CPU (from the second collection on). | `/proc/<CAS pid>/stat`: `utime` + `stime`, increase between two collections (pid `as_pid`) |
+| `cubrid_cas_memory_bytes` | gauge | broker, cas | Process size of the CAS. | `getbrokerstatus` task (CAS in broker shared memory): `as_psize` (kB × 1024) |
