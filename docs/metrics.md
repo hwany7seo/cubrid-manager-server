@@ -206,7 +206,11 @@ directory (`$CUBRID/log/server`), the link to the event log of the current serve
   (`cubrid_event_deadlocks_by_program_total`); 50 values per database at most, then `other`;
 * counts **since the server started**: the event file is per server boot, so a new file
   (server restart) starts the counters from 0, which Prometheus handles as a counter
-  reset, and a cub_manager restart reads the file from the start and gives the same values;
+  reset, and a cub_manager restart reads the file (its `.bak` first) from the start and gives
+  the same values. It reads at most 64 MB per database per cycle; until it has reached the
+  end of the file once, the `cubrid_event_*` series of the database are not exported (they
+  would be lower than before and then rise: a false increase), and
+  `cubrid_cms_metrics_lockevent_caught_up` is 0;
 * follows rotation: past `error_log_size` the server renames the file to `<file>.bak`; the
   rest of the old file is read through the open descriptor before the new file, and a
   `.bak` not read yet (two rotations in one cycle) is read as well;
@@ -273,6 +277,7 @@ names them, e.g. `num_file_creates`) is exported as `cubrid_statdump{db, stat}` 
 | `cubrid_cms_metrics_collector_errors_total` | counter | collector | Failed runs of the collector. |
 | `cubrid_cms_metrics_lockevent_bytes_read_total` | counter | db | Bytes of the event log read by the lock event collector. |
 | `cubrid_cms_metrics_lockevent_rotations_total` | counter | db | Rotations of the event log (to .bak) the lock event collector followed. |
+| `cubrid_cms_metrics_lockevent_caught_up` | gauge | db | Whether the lock event collector has read the event log to its end once (until then no cubrid_event_* for the database). |
 | `cubrid_cms_metrics_collect_duration_seconds` | gauge | - | Time taken by the last collection cycle. |
 | `cubrid_cms_metrics_collect_cycles_total` | counter | - | Collection cycles run. |
 | `cubrid_cms_metrics_space_last_collect_timestamp_seconds` | gauge | - | When the volume (space) metrics were last collected, in unix time. |

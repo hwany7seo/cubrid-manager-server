@@ -187,7 +187,9 @@ wait:
   프로그램(`cubrid_event_deadlocks_by_program_total`)별로도 셉니다. 프로그램은 CAS면 브로커 이름(`broker1_cub_cas_2` → `broker1`),
   아니면 `csql` 같은 프로그램 이름입니다. 데이터베이스당 최대 50개 값까지이며 나머지는 `other`로 셉니다.
 * **서버 시작 이후**로 셉니다. 이벤트 파일은 서버 부팅마다 새로 생기므로, 새 파일(서버 재시작)이 생기면 카운터가 0부터
-  시작합니다. Prometheus는 이를 카운터 리셋으로 처리합니다. cub_manager를 재시작하면 파일을 처음부터 다시 읽어 같은 값을 냅니다.
+  시작합니다. Prometheus는 이를 카운터 리셋으로 처리합니다. cub_manager를 재시작하면 파일을(`.bak`부터) 처음부터 다시 읽어 같은 값을
+  냅니다. 데이터베이스마다 한 주기에 최대 64MB를 읽으며, 파일 끝까지 한 번 읽기 전에는 그 데이터베이스의 `cubrid_event_*`를 내보내지
+  않습니다(값이 이전보다 작았다가 다시 올라가 없던 증가로 보이기 때문). 그동안 `cubrid_cms_metrics_lockevent_caught_up`은 0입니다.
 * 로테이션을 따라갑니다. 파일이 `error_log_size`를 넘으면 서버가 `<파일>.bak`으로 이름을 바꿉니다. 옛 파일의 나머지는
   열린 디스크립터로 새 파일보다 먼저 읽고, 아직 읽지 않은 `.bak`(한 주기에 로테이션이 두 번 일어난 경우)도 읽습니다.
 * 파일만 사용하고 CUBRID API는 쓰지 않습니다. 그래서 이 형식을 쓰는 서버 버전이면 어느 버전에서나 동작하며,
@@ -245,6 +247,7 @@ wait:
 | `cubrid_cms_metrics_collector_errors_total` | counter | collector | 수집기가 실패한 횟수. |
 | `cubrid_cms_metrics_lockevent_bytes_read_total` | counter | db | 잠금 이벤트 수집기가 읽은 이벤트 로그 바이트 수. |
 | `cubrid_cms_metrics_lockevent_rotations_total` | counter | db | 잠금 이벤트 수집기가 따라간 이벤트 로그 로테이션(.bak으로) 횟수. |
+| `cubrid_cms_metrics_lockevent_caught_up` | gauge | db | 잠금 이벤트 수집기가 이벤트 로그를 끝까지 한 번 읽었는지 (그 전에는 그 데이터베이스의 cubrid_event_*가 없음). |
 | `cubrid_cms_metrics_collect_duration_seconds` | gauge | - | 마지막 수집 주기에 걸린 시간. |
 | `cubrid_cms_metrics_collect_cycles_total` | counter | - | 실행한 수집 주기 수. |
 | `cubrid_cms_metrics_space_last_collect_timestamp_seconds` | gauge | - | 볼륨(space) 메트릭을 마지막으로 수집한 시각 (unix 시간). |

@@ -1770,8 +1770,7 @@ collect_brokers (prom_writer &w)
  * a file its .bak is counted too.
  */
 
-#define LOCKEVENT_READ_MAX      (4 * 1024 * 1024)	/* per database per cycle */
-#define LOCKEVENT_BAK_READ_MAX  (64 * 1024 * 1024)
+#define LOCKEVENT_READ_MAX      (64 * 1024 * 1024)	/* per database per cycle */
 #define LOCKEVENT_LABEL_MAX     50	/* distinct tables / programs per database */
 #define LOCKEVENT_LINE_MAX      (64 * 1024)
 
@@ -1942,6 +1941,9 @@ struct lockevent_file
   dev_t dev = 0;
   ino_t ino = 0;
   off_t offset = 0;
+  int bak_fd = -1;		/* <file>.bak still to read before the file, on the first read */
+  off_t bak_offset = 0;
+  bool caught_up = false;	/* reached the end of the file once: the counters are complete */
   string partial;		/* an incomplete last line */
   double bytes_read = 0;
   double rotations = 0;
@@ -1953,6 +1955,16 @@ struct lockevent_file
       {
 	close (fd);
 	fd = -1;
+      }
+    close_bak ();
+  }
+
+  void close_bak ()
+  {
+    if (bak_fd >= 0)
+      {
+	close (bak_fd);
+	bak_fd = -1;
       }
   }
 
@@ -1973,15 +1985,18 @@ struct lockevent_file
       }
   }
 
-  /* read fd from offset to EOF, at most max bytes; false on a read error */
-  bool read_fd (int rfd, off_t &off, size_t max)
+  /*
+   * read fd from offset toward EOF, at most budget bytes (budget is reduced by
+   * what was read); eof tells whether EOF was reached. False on a read error.
+   */
+  bool read_fd (int rfd, off_t &off, size_t &budget, bool &eof)
   {
     char buf[65536];
-    size_t total = 0;
 
-    while (total < max)
+    eof = false;
+    while (budget > 0)
       {
-	ssize_t n = pread (rfd, buf, sizeof (buf), off);
+	ssize_t n = pread (rfd, buf, budget < sizeof (buf) ? budget : sizeof (buf), off);
 	if (n < 0)
 	  {
 	    if (errno == EINTR)
@@ -1992,11 +2007,12 @@ struct lockevent_file
 	  }
 	if (n == 0)
 	  {
+	    eof = true;
 	    break;
 	  }
 	feed (buf, (size_t) n);
 	off += n;
-	total += (size_t) n;
+	budget -= (size_t) n;
       }
     return true;
   }
@@ -2029,11 +2045,18 @@ struct lockevent_file
     return true;
   }
 
-  /* one cycle: follow the link, handle restart/rotation, read what is new */
+  /*
+   * one cycle: follow the link, handle restart/rotation, read what is new, at
+   * most LOCKEVENT_READ_MAX bytes. A file is read from its start (its .bak
+   * first) when first seen, so the counters are "since the server started";
+   * until the first EOF they are incomplete (caught_up false) and not exported.
+   */
   bool update (const string &link)	/* the file, or a link to it */
   {
     char rp[PATH_MAX];
     struct stat st;
+    size_t budget = LOCKEVENT_READ_MAX;
+    bool eof = false;
 
     if (realpath (link.c_str (), rp) == NULL)
       {
@@ -2044,18 +2067,13 @@ struct lockevent_file
       {
 	/* first read, or the server restarted: a new file, counters from 0 */
 	p = lockevent_parser ();
+	caught_up = false;
 	if (!open_path (rp))
 	  {
 	    return false;
 	  }
-	int bfd = open ((path + ".bak").c_str (), O_RDONLY | O_CLOEXEC);
-	if (bfd >= 0)
-	  {
-	    off_t boff = 0;
-	    read_fd (bfd, boff, LOCKEVENT_BAK_READ_MAX);
-	    finish_partial ();
-	    close (bfd);
-	  }
+	bak_fd = open ((path + ".bak").c_str (), O_RDONLY | O_CLOEXEC);
+	bak_offset = 0;
       }
     else if (stat (path.c_str (), &st) == 0 && (st.st_ino != ino || st.st_dev != dev))
       {
@@ -2068,34 +2086,82 @@ struct lockevent_file
 	dev_t old_dev = dev;
 	ino_t old_ino = ino;
 	struct stat bst;
+	size_t all = (size_t) -1;
 
-	read_fd (fd, offset, LOCKEVENT_BAK_READ_MAX);
-	finish_partial ();
-	string bak = path + ".bak";
-	if (stat (bak.c_str (), &bst) == 0 && (bst.st_ino != old_ino || bst.st_dev != old_dev))
+	if (bak_fd < 0)
 	  {
-	    int bfd = open (bak.c_str (), O_RDONLY | O_CLOEXEC);
-	    if (bfd >= 0)
+	    read_fd (fd, offset, all, eof);
+	    finish_partial ();
+	    string bak = path + ".bak";
+	    if (stat (bak.c_str (), &bst) == 0 && (bst.st_ino != old_ino || bst.st_dev != old_dev))
 	      {
-		off_t boff = 0;
-		read_fd (bfd, boff, LOCKEVENT_BAK_READ_MAX);
-		finish_partial ();
-		close (bfd);
+		int bfd = open (bak.c_str (), O_RDONLY | O_CLOEXEC);
+		if (bfd >= 0)
+		  {
+		    off_t boff = 0;
+		    all = (size_t) -1;
+		    read_fd (bfd, boff, all, eof);
+		    finish_partial ();
+		    close (bfd);
+		  }
 	      }
 	  }
+	else
+	  {
+	    /*
+	     * rotated while still reading the old .bak (first read): the engine
+	     * removed that .bak, but it is open: read the rest of it now. The old
+	     * file, still open, is the new .bak: it is read next.
+	     */
+	    size_t rest = (size_t) -1;
+	    read_fd (bak_fd, bak_offset, rest, eof);
+	    finish_partial ();
+	    close_bak ();
+	    bak_fd = fd;
+	    bak_offset = offset;
+	    fd = -1;
+	  }
 	rotations++;
+	int keep_bak = bak_fd;
+	bak_fd = -1;
 	if (!open_path (path))
+	  {
+	    if (keep_bak >= 0)
+	      {
+		close (keep_bak);
+	      }
+	    return false;
+	  }
+	bak_fd = keep_bak;
+      }
+
+    if (bak_fd >= 0)
+      {
+	if (!read_fd (bak_fd, bak_offset, budget, eof))
 	  {
 	    return false;
 	  }
+	if (!eof)
+	  {
+	    return true;	/* still in the .bak: the budget is used up */
+	  }
+	finish_partial ();
+	close_bak ();
       }
-
     if (fstat (fd, &st) == 0 && st.st_size < offset)
       {
 	offset = 0;		/* truncated */
 	partial.clear ();
       }
-    return read_fd (fd, offset, LOCKEVENT_READ_MAX);
+    if (!read_fd (fd, offset, budget, eof))
+      {
+	return false;
+      }
+    if (eof)
+      {
+	caught_up = true;
+      }
+    return true;
   }
 };
 
@@ -2178,6 +2244,18 @@ collect_lockevents (prom_writer &w)
 	  ok = false;
 	}
 
+      w.add ("cubrid_cms_metrics_lockevent_bytes_read_total", "counter",
+	     "Bytes of the event log read by the lock event collector.", lb, f.bytes_read);
+      w.add ("cubrid_cms_metrics_lockevent_rotations_total", "counter",
+	     "Rotations of the event log (to .bak) the lock event collector followed.", lb, f.rotations);
+      w.add ("cubrid_cms_metrics_lockevent_caught_up", "gauge",
+	     "Whether the lock event collector has read the event log to its end once (else no cubrid_event_*).",
+	     lb, f.caught_up ? 1 : 0);
+      if (!f.caught_up)
+	{
+	  continue;	/* still reading the file of an earlier time: the counts are not complete */
+	}
+
       const lockevent_parser &p = f.p;
       w.add ("cubrid_event_deadlocks_total", "counter",
 	     "Deadlock victims since the server started, from the DEADLOCK entries of the event log.", lb, p.deadlocks);
@@ -2212,10 +2290,6 @@ collect_lockevents (prom_writer &w)
 		     L ("db", db, "program", t->first), t->second);
 	    }
 	}
-      w.add ("cubrid_cms_metrics_lockevent_bytes_read_total", "counter",
-	     "Bytes of the event log read by the lock event collector.", lb, f.bytes_read);
-      w.add ("cubrid_cms_metrics_lockevent_rotations_total", "counter",
-	     "Rotations of the event log (to .bak) the lock event collector followed.", lb, f.rotations);
     }
   return ok;
 }
