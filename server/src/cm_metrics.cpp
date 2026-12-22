@@ -615,12 +615,15 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 	}
     }
 
-  /* server processes: the getdbprocstat task (also cubrid server status), its running servers */
+  /*
+   * server processes: the getdbprocstat task (also cubrid server status), its
+   * running servers. With no server running the task succeeds with no dbstat.
+   */
   Json::Value preq, pres;
   string perr;
-  bool procstat_ok = metrics_call_task ("getdbprocstat", preq, pres, perr) && pres.isMember ("dbstat");
+  bool procstat_ok = metrics_call_task ("getdbprocstat", preq, pres, perr);
   bool procstat_running = false;
-  if (procstat_ok)
+  if (procstat_ok && pres.isMember ("dbstat"))
     {
       const Json::Value &all = pres["dbstat"];
       for (unsigned int i = 0; i < all.size (); i++)
@@ -674,7 +677,7 @@ collect_databases (prom_writer &w, vector<active_db> &actives)
 
 #if !defined (WINDOWS)
   /* CPU and memory of the server processes as getdbprocstat reports them (CPU in clock ticks on Linux) */
-  if (procstat_ok)
+  if (procstat_ok && pres.isMember ("dbstat"))
     {
       const Json::Value &all = pres["dbstat"];
       double tck = (double) sysconf (_SC_CLK_TCK);
