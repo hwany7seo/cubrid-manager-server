@@ -1471,9 +1471,9 @@ collect_ha (prom_writer &w, const vector<active_db> &actives)
       ha_mode_of_dbs (w, actives, ha_dbs);
       return true;   /* HA not configured or heartbeat not running: not an error */
     }
-  w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", 1);
-
+  /* after cubrid heartbeat stop, cub_master still answers, with the node state unknown */
   string state = res["currentnodestate"].asString ();
+  w.add ("cubrid_ha_enabled", "gauge", "Whether CUBRID HA (heartbeat) runs on this host.", state == "unknown" ? 0 : 1);
   w.add ("cubrid_ha_local_node", "gauge", "This host in the HA group, with its state (1 for it).",
 	 L ("node", res["currentnode"].asString (), "state", state), 1);
   w.add ("cubrid_ha_is_master", "gauge", "Whether this host is the HA master node.", state == "master" ? 1 : 0);
@@ -1523,11 +1523,15 @@ collect_ha (prom_writer &w, const vector<active_db> &actives)
     }
   ha_mode_of_dbs (w, actives, ha_dbs);
 
+  /*
+   * applyinfo fails while the peer server is down; cubrid_ha_applyinfo_success
+   * reports it for each copied log, the collector itself has not failed
+   */
   for (size_t i = 0; i < copylogs.size (); i++)
     {
-      if (is_safe_name (copylogs[i].db) && is_safe_name (copylogs[i].peer) && !collect_applyinfo (w, copylogs[i]))
+      if (is_safe_name (copylogs[i].db) && is_safe_name (copylogs[i].peer))
 	{
-	  ok = false;
+	  (void) collect_applyinfo (w, copylogs[i]);
 	}
     }
   return ok;

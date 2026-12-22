@@ -200,8 +200,15 @@ When CUBRID heartbeat runs on the host (`ha_mode=on`), the `ha` collector adds:
   apply delay in log pages and estimated seconds (`cubrid_ha_log_eof_pageid`,
   `cubrid_ha_*_delay_*`).
 
-Without heartbeat only `cubrid_ha_enabled 0` is exported. Scrape every node and give each
-target a `node` label; the role of a node is `cubrid_ha_is_master`.
+Without heartbeat only `cubrid_ha_enabled 0` is exported. After `cubrid heartbeat stop`,
+cub_master still answers with the node state `unknown`: `cubrid_ha_enabled` is 0 and
+`cubrid_ha_local_node{state="unknown"}` is exported. Scrape every node and give each
+target a `node` label; the role of a node is the `state` of `cubrid_ha_local_node`
+(`cubrid_ha_is_master` tells only master or not).
+
+When `cubrid applyinfo` fails, for instance while the peer server is down,
+`cubrid_ha_applyinfo_success` is 0 and the delay metrics of that copied log are not
+exported; the `ha` collector itself still succeeds.
 
 ## Deadlocks and lock timeouts
 
@@ -454,7 +461,7 @@ items are named as `cubrid statdump` prints them.
 
 | Metric | Type | Labels | Description | CUBRID value |
 |---|---|---|---|---|
-| `cubrid_ha_enabled` | gauge | - | Whether CUBRID HA (heartbeat) runs on this host. | `heartbeatlist` task (`cubrid heartbeat list`) answers a current node |
+| `cubrid_ha_enabled` | gauge | - | Whether CUBRID HA (heartbeat) runs on this host. | `heartbeatlist` task (`cubrid heartbeat list`) answers a current node whose `currentnodestate` is not `unknown` |
 | `cubrid_ha_local_node` | gauge | node, state | This host in the HA group, with its state (1 for it). | `heartbeatlist` task (`cubrid heartbeat list`): `currentnode`, `currentnodestate` |
 | `cubrid_ha_is_master` | gauge | - | Whether this host is the HA master node. | `heartbeatlist` task (`cubrid heartbeat list`): `currentnodestate` is `master` |
 | `cubrid_ha_node_state` | gauge | node, state | State of each HA node as seen from this host (1 for it). | `heartbeatlist` task (`cubrid heartbeat list`): node list `hostname`, `state` |

@@ -180,8 +180,13 @@ plan을 모두 출력하므로 간격을 길게 둡니다. plandump가 출력하
   읽습니다. 복사된 로그와 원본 로그의 끝, 로그 페이지 수와 추정 초로 나타낸 복사·반영 지연입니다
   (`cubrid_ha_log_eof_pageid`, `cubrid_ha_*_delay_*`).
 
-heartbeat가 없으면 `cubrid_ha_enabled 0`만 내보냅니다. 모든 노드를 스크랩하고 대상마다 `node` 라벨을 붙이십시오.
-노드의 역할은 `cubrid_ha_is_master`로 알 수 있습니다.
+heartbeat가 없으면 `cubrid_ha_enabled 0`만 내보냅니다. `cubrid heartbeat stop` 뒤에는 cub_master가 노드 상태를 `unknown`으로
+응답하므로 `cubrid_ha_enabled`는 0이고 `cubrid_ha_local_node{state="unknown"}`이 나옵니다. 모든 노드를 스크랩하고
+대상마다 `node` 라벨을 붙이십시오. 노드의 역할은 `cubrid_ha_local_node`의 `state`로 알 수 있습니다
+(`cubrid_ha_is_master`는 마스터인지만 알려 줌).
+
+상대 노드의 서버가 내려가는 등으로 `cubrid applyinfo`가 실패하면 `cubrid_ha_applyinfo_success`가 0이 되고 그 복사된 로그의
+지연 메트릭은 나오지 않습니다. 이때도 `ha` 수집기 자체는 성공으로 봅니다.
 
 ## 데드락과 잠금 타임아웃
 
@@ -413,7 +418,7 @@ CUBRID 유틸리티나 엔진의 값입니다. `cubrid statdump` 항목은 `cubr
 
 | 메트릭 | 타입 | 라벨 | 설명 | CUBRID 값 |
 |---|---|---|---|---|
-| `cubrid_ha_enabled` | gauge | - | 이 호스트에서 CUBRID HA(heartbeat)가 실행 중인지. | `heartbeatlist` task (`cubrid heartbeat list`)가 현재 노드를 돌려주는지 |
+| `cubrid_ha_enabled` | gauge | - | 이 호스트에서 CUBRID HA(heartbeat)가 실행 중인지. | `heartbeatlist` task (`cubrid heartbeat list`)가 현재 노드를 돌려주고 그 `currentnodestate`가 `unknown`이 아닌지 |
 | `cubrid_ha_local_node` | gauge | node, state | HA 그룹에서 이 호스트와 그 상태 (해당 값에 1). | `heartbeatlist` task (`cubrid heartbeat list`): `currentnode`, `currentnodestate` |
 | `cubrid_ha_is_master` | gauge | - | 이 호스트가 HA 마스터 노드인지. | `heartbeatlist` task (`cubrid heartbeat list`): `currentnodestate`가 `master`인지 |
 | `cubrid_ha_node_state` | gauge | node, state | 이 호스트에서 본 각 HA 노드의 상태 (해당 값에 1). | `heartbeatlist` task (`cubrid heartbeat list`): 노드 목록의 `hostname`, `state` |
