@@ -268,9 +268,9 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
   counters do not reset, so `rate()` just sees a lower increase for that gap.
   The statdump keeps running when cub_manager restarts, and the next cub_manager takes it
   over (`start_statdump` answers `"launch":"existing"`), so a restart is not counted.
-  `cubrid_statdump_watch_start_time_seconds` is the start of the statdump this
-  cub_manager started; it is absent while the one that runs was started by someone else or
-  by an earlier cub_manager.
+  `cubrid_statdump_watch_start_time_seconds` is the start of the statdump that runs:
+  when this cub_manager started it, or else the start of its process (`/proc/<pid>/stat`),
+  also when someone else or an earlier cub_manager started it.
 * **The statdump that is kept running** (`cms_metrics_statdump=YES`):
   * a CUBRID Manager client cannot stop it for long: `stop_statdump` stops it, and the next
     cycle starts it again;
@@ -395,7 +395,7 @@ items are named as `cubrid statdump` prints them.
 | `cubrid_statdump_watcher_up` | gauge | db | Whether the cubrid statdump that keeps the statistics on runs. | `start_statdump` task: pid of the `cubrid statdump -i` alive (`/proc/<pid>/cmdline`) |
 | `cubrid_statdump_watcher_restarts_total` | counter | db | Times the cubrid statdump that keeps the statistics on was started again. | `start_statdump` task: times a new pid was seen |
 | `cubrid_statdump_success` | gauge | db | Whether the statdump of the database succeeded. | `statdump` task (`cubrid statdump`) answered |
-| `cubrid_statdump_watch_start_time_seconds` | gauge | db | When the statistics watch of the database started (counters only count while watched). | `start_statdump` task: when this cub_manager started the statdump |
+| `cubrid_statdump_watch_start_time_seconds` | gauge | db | When the statistics watch of the database started (counters only count while watched). | `start_statdump` task: when this cub_manager started the statdump, or the start of the process of the pid it answers (`/proc/<pid>/stat`) |
 | `cubrid_statdump_transactions_total` | counter | db, result | Transactions ended, by result. | `cubrid statdump`: `Num_tran_commits` (commit), `Num_tran_rollbacks` (rollback) |
 | `cubrid_statdump_savepoints_total` | counter | db | Savepoints taken. | `cubrid statdump`: `Num_tran_savepoints` |
 | `cubrid_statdump_transaction_interrupts_total` | counter | db | Interrupted transactions. | `cubrid statdump`: `Num_tran_interrupts` |

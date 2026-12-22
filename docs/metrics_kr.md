@@ -235,9 +235,9 @@ wait:
   (`stop_statdump`) 다음 주기에 다시 시작합니다(`cubrid_statdump_watcher_restarts_total`). 그 사이의 활동은 세지 않으며,
   카운터는 리셋되지 않으므로 `rate()`에는 그 구간의 증가량이 적게 보일 뿐입니다.
   statdump는 cub_manager를 재시작해도 계속 실행되고, 다음 cub_manager가 이를 넘겨받습니다(`start_statdump`가
-  `"launch":"existing"`으로 응답). 그래서 재시작으로 세지 않습니다. `cubrid_statdump_watch_start_time_seconds`는 이
-  cub_manager가 띄운 statdump의 시작 시각입니다. 다른 곳이나 이전 cub_manager가 띄운 statdump가 실행 중이면 이 값은
-  나오지 않습니다.
+  `"launch":"existing"`으로 응답). 그래서 재시작으로 세지 않습니다. `cubrid_statdump_watch_start_time_seconds`는
+  실행 중인 statdump의 시작 시각입니다. 이 cub_manager가 띄웠으면 띄운 시각이고, 다른 곳이나 이전 cub_manager가 띄운
+  것이면 그 프로세스의 시작 시각(`/proc/<pid>/stat`)입니다.
 * **띄워 두는 statdump** (`cms_metrics_statdump=YES`):
   * CUBRID Manager 클라이언트가 오래 멈출 수 없습니다. `stop_statdump`로 멈춰도 다음 주기에 다시 띄웁니다.
   * cub_manager의 statdump 자리 16개(`MAX_STATDUMP_PROC`) 중 하나씩 차지합니다. 동작 중인 데이터베이스가 16개를 넘으면 나머지의
@@ -352,7 +352,7 @@ CUBRID 유틸리티나 엔진의 값입니다. `cubrid statdump` 항목은 `cubr
 | `cubrid_statdump_watcher_up` | gauge | db | 통계를 켜 두는 cubrid statdump가 실행 중인지. | `start_statdump` task: `cubrid statdump -i`의 pid가 살아 있는지 (`/proc/<pid>/cmdline`) |
 | `cubrid_statdump_watcher_restarts_total` | counter | db | 통계를 켜 두는 cubrid statdump를 다시 시작한 횟수. | `start_statdump` task: 새 pid를 본 횟수 |
 | `cubrid_statdump_success` | gauge | db | 데이터베이스의 statdump가 성공했는지. | `statdump` task(`cubrid statdump`) 응답 여부 |
-| `cubrid_statdump_watch_start_time_seconds` | gauge | db | 데이터베이스의 통계 감시를 시작한 시각 (카운터는 감시하는 동안만 셈). | `start_statdump` task: 이 cub_manager가 statdump를 띄운 시각 |
+| `cubrid_statdump_watch_start_time_seconds` | gauge | db | 데이터베이스의 통계 감시를 시작한 시각 (카운터는 감시하는 동안만 셈). | `start_statdump` task: 이 cub_manager가 statdump를 띄운 시각, 또는 task가 돌려준 pid 프로세스의 시작 시각(`/proc/<pid>/stat`) |
 | `cubrid_statdump_transactions_total` | counter | db, result | 결과별 종료된 트랜잭션 수. | `cubrid statdump`: `Num_tran_commits` (commit), `Num_tran_rollbacks` (rollback) |
 | `cubrid_statdump_savepoints_total` | counter | db | 저장점 수. | `cubrid statdump`: `Num_tran_savepoints` |
 | `cubrid_statdump_transaction_interrupts_total` | counter | db | 중단된 트랜잭션 수. | `cubrid statdump`: `Num_tran_interrupts` |

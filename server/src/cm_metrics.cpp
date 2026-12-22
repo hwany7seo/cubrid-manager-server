@@ -821,6 +821,45 @@ struct statdump_state
 };
 static map<string, statdump_state> g_statdump;
 
+/*
+ * proc_start_time () - when the process started, in unix time: its start time
+ * since boot (/proc/<pid>/stat) plus the boot time (/proc/stat); 0 if unknown
+ */
+static double
+proc_start_time (int pid)
+{
+#if !defined (WINDOWS)
+  string pstat, hstat, tok;
+  double tck = (double) sysconf (_SC_CLK_TCK);
+  double ticks = -1;
+  int n = 0;
+
+  if (pid <= 0 || tck <= 0 || !read_file ("/proc/" + itos (pid) + "/stat", pstat)
+      || !read_file ("/proc/stat", hstat))
+    {
+      return 0;
+    }
+  size_t rp = pstat.rfind (')');
+  size_t bt = hstat.find ("\nbtime ");
+  if (rp == string::npos || bt == string::npos)
+    {
+      return 0;
+    }
+  istringstream ls (pstat.substr (rp + 2));
+  while (ls >> tok)
+    {
+      if (n++ == 19)	/* starttime, field 22 */
+	{
+	  ticks = atof (tok.c_str ());
+	  break;
+	}
+    }
+  return ticks < 0 ? 0 : atof (hstat.c_str () + bt + 7) + ticks / tck;
+#else
+  return 0;
+#endif
+}
+
 /* whether pid is a running cubrid statdump (its /proc/<pid>/cmdline) */
 static bool
 is_statdump_process (int pid)
@@ -891,8 +930,8 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
        * (/proc), nothing to do. Otherwise the task starts one ("launch":"new"),
        * or reports the one that runs ("launch":"existing", note "already
        * running"), with its pid either way. A new one, or another pid, after one
-       * ran means the watch was interrupted: a restart. The start time is known
-       * only for one this collector had started ("new").
+       * ran means the watch was interrupted: a restart. The start time of one
+       * that runs already is the start of its process.
        */
       if (sco.iMetricsStatdump == TRUE)
 	{
@@ -931,7 +970,7 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 		      sd.restarts++;        /* replaced by someone else (e.g. a CUBRID Manager client) */
 		    }
 		  sd.pid = pid;
-		  sd.started = 0;        /* not started by this collector: unknown */
+		  sd.started = proc_start_time (pid);        /* started elsewhere or by an earlier cub_manager */
 		}
 	      sd.up = true;
 	    }
