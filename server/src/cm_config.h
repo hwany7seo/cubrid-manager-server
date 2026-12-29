@@ -638,7 +638,12 @@ typedef struct
   int iMetricsTransactions;	/* cms_metrics_transactions (YES/NO) */
   int iMetricsCas;		/* cms_metrics_cas (YES/NO): the per-CAS series */
   int iMetricsStatdumpRaw;	/* cms_metrics_statdump_raw (YES/NO): cubrid_statdump{db,stat} */
-  int iMetricsStatdump;		/* cms_metrics_statdump (YES/NO): keep a cubrid statdump -i running */
+  int iMetricsStatdump;		/* cms_metrics_statdump (YES/NO): the statdump metrics */
+  int iMetricsStatdumpWatch;	/* cms_metrics_statdump_watch (YES/NO): keep a cubrid statdump -i running */
+  int iMetricsHost;		/* cms_metrics_host (YES/NO): the host metrics */
+  int iMetricsSpace;		/* cms_metrics_space (YES/NO): the volume metrics */
+  int iMetricsHa;		/* cms_metrics_ha (YES/NO): the HA metrics */
+  int iMetricsBroker;		/* cms_metrics_broker (YES/NO): the broker and CAS metrics */
   int iMetricsLongTransactionTime;	/* cms_metrics_long_transaction_time (seconds) */
   int iMetricsPlandump;		/* cms_metrics_plandump (YES/NO) */
   int iMetricsPlandumpInterval;	/* cms_metrics_plandump_interval (seconds) */

@@ -34,7 +34,10 @@
  *                                entries of $CUBRID/log/server/<db>_latest.event
  *   cms_metrics_lock_event_labels NONE/TABLE/PROGRAM/ALL, default PROGRAM: the
  *                                per-table / per-program deadlock series to expose
- *   cms_metrics_statdump         YES/NO, default YES: keep one cubrid statdump -i per
+ *   cms_metrics_host             YES/NO, default YES: the host metrics
+ *   cms_metrics_space            YES/NO, default YES: the volume metrics (spacedb)
+ *   cms_metrics_statdump         YES/NO, default YES: the statdump metrics
+ *   cms_metrics_statdump_watch   YES/NO, default YES: keep one cubrid statdump -i per
  *                                active database running (start_statdump), so that the
  *                                server counts its statistics
  *   cms_metrics_statdump_raw     YES/NO, default NO: also the statdump task items that have
@@ -43,6 +46,8 @@
  *                                (gettransactioninfo task, cubrid tranlist)
  *   cms_metrics_long_transaction_time seconds (1 - 86400), default 3: query or
  *                                transaction time counted as long
+ *   cms_metrics_ha               YES/NO, default YES: the HA metrics
+ *   cms_metrics_broker           YES/NO, default YES: the broker metrics (and the CAS ones)
  *   cms_metrics_cas              YES/NO, default YES: the cubrid_cas_* series (several per
  *                                CAS); the broker totals are exported either way
  *   cms_metrics_plandump         YES/NO, default YES: plan cache hit ratios (plandump task)

@@ -299,6 +299,7 @@ static int g_space_every = 1;            /* space collection every this many cyc
 static int g_plandump_every = 1;         /* plandump collection every this many cycles */
 static long long g_space_cycle = 0;      /* cycle of the last space collection */
 static long long g_plandump_cycle = 0;   /* cycle of the last plandump collection */
+static long long g_version_cycle = 0;    /* cycle of the last version collection */
 static string g_running_collector;       /* collector the thread is in, under g_snapshot_mutex */
 static double g_running_since = 0;
 
@@ -937,7 +938,7 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
        * ran means the watch was interrupted: a restart. The start time of one
        * that runs already is the start of its process.
        */
-      if (sco.iMetricsStatdump == TRUE)
+      if (sco.iMetricsStatdumpWatch == TRUE)
 	{
 	  int pid = -1;
 	  bool existing = false;
@@ -1004,7 +1005,7 @@ collect_statdump (prom_writer &w, const vector<active_db> &actives)
 	}
       metrics_ok ("statdump:" + db.name);
       w.add ("cubrid_statdump_success", "gauge", "Whether the statdump of the database succeeded.", lb, 1);
-      if (sco.iMetricsStatdump == TRUE && sd.up && sd.started > 0)
+      if (sco.iMetricsStatdumpWatch == TRUE && sd.up && sd.started > 0)
 	{
 	  w.add ("cubrid_statdump_watch_start_time_seconds", "gauge",
 		 "When the statistics watch of the database started (counters only count while watched).", lb, sd.started);
@@ -2573,20 +2574,27 @@ collect_once (void)
   string body;
 
 #if !defined (WINDOWS)
-  timed ("host", [&]()
-  {
-    return collect_host (w);
-  });
+  if (sco.iMetricsHost == TRUE)
+    {
+      timed ("host", [&]()
+      {
+	return collect_host (w);
+      });
+    }
 #endif
+  /* always: the other database collectors run on its list of active databases */
   timed ("database", [&]()
   {
     return collect_databases (w, actives);
   });
 #if !defined (WINDOWS)
-  timed ("statdump", [&]()
-  {
-    return collect_statdump (w, actives);
-  });
+  if (sco.iMetricsStatdump == TRUE)
+    {
+      timed ("statdump", [&]()
+      {
+	return collect_statdump (w, actives);
+      });
+    }
 #endif
   if (sco.iMetricsTransactions == TRUE)
     {
@@ -2595,15 +2603,21 @@ collect_once (void)
 	return collect_transactions (w, actives);
       });
     }
-  timed ("broker", [&]()
-  {
-    return collect_brokers (w);
-  });
+  if (sco.iMetricsBroker == TRUE)
+    {
+      timed ("broker", [&]()
+      {
+	return collect_brokers (w);
+      });
+    }
 #if !defined (WINDOWS)
-  timed ("ha", [&]()
-  {
-    return collect_ha (w, actives);
-  });
+  if (sco.iMetricsHa == TRUE)
+    {
+      timed ("ha", [&]()
+      {
+	return collect_ha (w, actives);
+      });
+    }
   if (sco.iMetricsLockEvents == TRUE)
     {
       timed ("lockevent", [&]()
@@ -2633,7 +2647,7 @@ collect_once (void)
       plandump_gone = plandump_gone || active_names.count (*it) == 0;
     }
 
-  if (g_space_time == 0 || g_cycles - g_space_cycle >= g_space_every || space_gone)
+  if (sco.iMetricsSpace == TRUE && (g_space_time == 0 || g_cycles - g_space_cycle >= g_space_every || space_gone))
     {
       timed ("space", [&]()
       {
@@ -2646,8 +2660,8 @@ collect_once (void)
       g_space_time = t0;
       g_space_cycle = g_cycles;
     }
-  /* the versions change only with an upgrade: collected with the volumes */
-  if (g_version_cache.empty () || g_space_time == t0)
+  /* the versions change only with an upgrade: collected at the interval of the volumes */
+  if (g_version_cache.empty () || g_cycles - g_version_cycle >= g_space_every)
     {
       timed ("version", [&]()
       {
@@ -2656,6 +2670,7 @@ collect_once (void)
 	g_version_cache = vw.render ();
 	return ok;
       });
+      g_version_cycle = g_cycles;
     }
   if (sco.iMetricsPlandump == TRUE
       && (g_plandump_time == 0 || g_cycles - g_plandump_cycle >= g_plandump_every || plandump_gone))
@@ -2685,8 +2700,11 @@ collect_once (void)
   cw.add ("cubrid_cms_metrics_collect_duration_seconds", "gauge", "Time taken by the last collection cycle.",
 	  now_seconds () - t0);
   cw.add ("cubrid_cms_metrics_collect_cycles_total", "counter", "Collection cycles run.", (double) g_cycles);
-  cw.add ("cubrid_cms_metrics_space_last_collect_timestamp_seconds", "gauge",
-	  "When the volume (space) metrics were last collected, in unix time.", g_space_time);
+  if (sco.iMetricsSpace == TRUE)
+    {
+      cw.add ("cubrid_cms_metrics_space_last_collect_timestamp_seconds", "gauge",
+	      "When the volume (space) metrics were last collected, in unix time.", g_space_time);
+    }
 
   if (sco.iMetricsPlandump == TRUE)
     {
@@ -2774,9 +2792,29 @@ cm_metrics_start (void)
   g_start_time = now_seconds ();
   g_started = true;
   THREAD_BEGIN (tid, metrics_collector_thread, NULL);
-  LOG_INFO ("metrics: /metrics enabled (interval %d s, space interval %d s, plandump interval %d s%s, auth %s)",
+  string off;
+  const struct
+  {
+    const char *name;
+    int on;
+  } groups[] =
+  {
+    {"host", sco.iMetricsHost}, {"space", sco.iMetricsSpace}, {"statdump", sco.iMetricsStatdump},
+    {"statdump_watch", sco.iMetricsStatdumpWatch}, {"statdump_raw", sco.iMetricsStatdumpRaw},
+    {"transactions", sco.iMetricsTransactions}, {"lock_events", sco.iMetricsLockEvents},
+    {"plandump", sco.iMetricsPlandump}, {"ha", sco.iMetricsHa}, {"broker", sco.iMetricsBroker},
+    {"cas", sco.iMetricsCas}
+  };
+  for (size_t i = 0; i < sizeof (groups) / sizeof (groups[0]); i++)
+    {
+      if (groups[i].on != TRUE)
+	{
+	  off += (off.empty () ? "" : ",") + string (groups[i].name);
+	}
+    }
+  LOG_INFO ("metrics: /metrics enabled (interval %d s, space interval %d s, plandump interval %d s, off: %s, auth %s)",
 	    sco.iMetricsInterval, sco.iMetricsSpaceInterval, sco.iMetricsPlandumpInterval,
-	    sco.iMetricsPlandump ? "" : " (off)", sco.iMetricsAuth ? "BASIC" : "NONE");
+	    off.empty () ? "none" : off.c_str (), sco.iMetricsAuth ? "BASIC" : "NONE");
   return 0;
 }
 

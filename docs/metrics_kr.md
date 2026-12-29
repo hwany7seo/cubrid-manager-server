@@ -66,16 +66,41 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
 | `cms_metrics_auth` | BASIC / NONE | BASIC | `cm.pass` 사용자로 HTTP 기본 인증을 합니다. |
 | `cms_metrics_lock_events` | YES / NO | YES | 이벤트 로그의 `DEADLOCK` / `LOCK_TIMEOUT` 항목을 셉니다. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | 데드락 희생자를 테이블별, 클라이언트 프로그램별로도 셉니다. |
-| `cms_metrics_statdump` | YES / NO | YES | 서버가 통계를 세도록 동작 중인 데이터베이스마다 `cubrid statdump -i`를 하나 띄워 둡니다([알려진 제약](#알려진-제약) 참고). |
+| `cms_metrics_host` | YES / NO | YES | 호스트 메트릭(`cubrid_host_*`). |
+| `cms_metrics_space` | YES / NO | YES | 볼륨 메트릭(`cubrid_dbspace_*`, `dbspaceinfo` task). |
+| `cms_metrics_statdump` | YES / NO | YES | statdump 메트릭(`cubrid_statdump_*`, `statdump` task). |
+| `cms_metrics_statdump_watch` | YES / NO | YES | 서버가 통계를 세도록 동작 중인 데이터베이스마다 `cubrid statdump -i`를 하나 띄워 둡니다([알려진 제약](#알려진-제약) 참고). |
 | `cms_metrics_statdump_raw` | YES / NO | NO | `statdump` task 항목 중 따로 이름 붙은 메트릭이 없는 항목을 `cubrid_statdump{db, stat}`로도 내보냅니다(데이터베이스마다 22개). |
 | `cms_metrics_transactions` | YES / NO | YES | 데이터베이스별 트랜잭션을 수집합니다(`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | 오래 걸린다고 볼 쿼리·트랜잭션 시간(초). |
+| `cms_metrics_ha` | YES / NO | YES | HA 메트릭(`cubrid_ha_*`). |
+| `cms_metrics_broker` | YES / NO | YES | 브로커 메트릭(`cubrid_broker_*`). NO이면 CAS 메트릭도 내보내지 않습니다. |
 | `cms_metrics_cas` | YES / NO | YES | `cubrid_cas_*` 시계열(CAS마다 8개)을 내보냅니다. CAS가 많은 브로커라면 NO로 둡니다. `cubrid_broker_cas_by_status`를 포함한 브로커 합계는 그대로 나옵니다. |
 | `cms_metrics_plandump` | YES / NO | YES | `cubrid plandump`의 plan cache 적중률을 수집합니다. |
 | `cms_metrics_plandump_interval` | 60 - 86400 | 600 | plandump 실행 간격(초). `cms_metrics_interval`의 배수(아래 참고). |
 
 범위를 벗어난 값은 stderr에 보고하고 기본값으로 바꿉니다. 알 수 없는 `cms_metrics_auth` 값이면 인증을 켠 상태로 두고,
 알 수 없는 `cms_metrics_lock_event_labels` 값은 PROGRAM으로 봅니다.
+
+[메트릭 목록](#메트릭-목록)의 분류는 모두 끌 수 있습니다. 끈 분류는 유틸리티를 실행하지 않고, 수집기 메트릭을 포함해 아무것도
+내보내지 않습니다.
+
+| 분류 | 옵션 | 필요한 옵션 |
+|---|---|---|
+| CMS / 수집기 | 항상 켜짐 | - |
+| 호스트 | `cms_metrics_host` | - |
+| 데이터베이스: 상태와 서버 프로세스 | 항상 켜짐: 다른 데이터베이스 분류가 여기서 얻은 동작 중인 DB 목록으로 수집함 | - |
+| 데이터베이스: 공간과 볼륨 | `cms_metrics_space` | - |
+| 데이터베이스: statdump | `cms_metrics_statdump` (`cms_metrics_statdump_watch`, `cms_metrics_statdump_raw`로 세부 조정) | - |
+| 데이터베이스: 트랜잭션 | `cms_metrics_transactions` | - |
+| 데이터베이스: 잠금 이벤트 | `cms_metrics_lock_events` | - |
+| 데이터베이스: plandump | `cms_metrics_plandump` | - |
+| HA | `cms_metrics_ha` | - |
+| 브로커 | `cms_metrics_broker` | - |
+| CAS | `cms_metrics_cas` | `cms_metrics_broker` |
+
+버전(`cubrid_server_version_info`)은 `cms_metrics_space=NO`여도 볼륨 수집 간격마다 수집합니다. 꺼 둔 분류는 cub_manager
+시작 로그에 나옵니다.
 
 `cms_metrics_interval`이 모든 수집의 기본 박자입니다. 볼륨과 plandump는 이 주기의 몇 번째마다 실행하므로, 두 간격은
 `cms_metrics_interval`의 배수입니다. 예를 들어 interval이 10초이고 `cms_metrics_space_interval`이 20이면 볼륨은 두 번째
@@ -243,13 +268,13 @@ wait:
   `"launch":"existing"`으로 응답). 그래서 재시작으로 세지 않습니다. `cubrid_statdump_watch_start_time_seconds`는
   실행 중인 statdump의 시작 시각입니다. 이 cub_manager가 띄웠으면 띄운 시각이고, 다른 곳이나 이전 cub_manager가 띄운
   것이면 그 프로세스의 시작 시각(`/proc/<pid>/stat`)입니다.
-* **띄워 두는 statdump** (`cms_metrics_statdump=YES`):
+* **띄워 두는 statdump** (`cms_metrics_statdump_watch=YES`):
   * CUBRID Manager 클라이언트가 오래 멈출 수 없습니다. `stop_statdump`로 멈춰도 다음 주기에 다시 띄웁니다.
   * cub_manager의 statdump 자리 16개(`MAX_STATDUMP_PROC`) 중 하나씩 차지합니다. 동작 중인 데이터베이스가 16개를 넘으면 나머지의
     통계는 켜 둘 수 없고, CUBRID Manager 클라이언트도 "too many concurrent statdump processes"를 더 빨리 받습니다.
   * 서버는 통계(perfmon watch)를 늘 켜 두며, statdump는 데이터베이스의 클라이언트로 `cubrid tranlist`에 보입니다(프로그램 `statdump`).
 
-  `cms_metrics_statdump=NO`이면 이런 일이 없는 대신, 다른 곳에서 통계를 지켜보지 않는 한(다른 `cubrid statdump -i` 또는
+  `cms_metrics_statdump_watch=NO`이면 이런 일이 없는 대신, 다른 곳에서 통계를 지켜보지 않는 한(다른 `cubrid statdump -i` 또는
   `stats_on=yes`) `cubrid_statdump_*` 카운터는 0으로 남고 watcher 메트릭은 내보내지 않습니다.
 * **데이터베이스당 연결 하나.** 그 statdump는 해당 데이터베이스의 클라이언트입니다(다른 `cubrid statdump -i`와 같음).
   또 매 주기 데이터베이스마다 짧은 `cubrid statdump`를 한 번 더 실행합니다.

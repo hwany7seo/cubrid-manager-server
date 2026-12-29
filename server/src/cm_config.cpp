@@ -282,6 +282,11 @@ uReadSystemConfig (void)
   sco.iMetricsCas = TRUE;
   sco.iMetricsStatdumpRaw = FALSE;
   sco.iMetricsStatdump = TRUE;
+  sco.iMetricsStatdumpWatch = TRUE;
+  sco.iMetricsHost = TRUE;
+  sco.iMetricsSpace = TRUE;
+  sco.iMetricsHa = TRUE;
+  sco.iMetricsBroker = TRUE;
   sco.iMetricsLongTransactionTime = DEFAULT_METRICS_LONG_TRAN_TIME;
   sco.iMetricsPlandump = TRUE;
   sco.iMetricsPlandumpInterval = DEFAULT_METRICS_PLANDUMP_INTERVAL;
@@ -469,6 +474,26 @@ uReadSystemConfig (void)
       else if (strcasecmp (ent_name, "cms_metrics_statdump") == 0)
 	{
 	  sco.iMetricsStatdump = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_statdump_watch") == 0)
+	{
+	  sco.iMetricsStatdumpWatch = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_host") == 0)
+	{
+	  sco.iMetricsHost = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_space") == 0)
+	{
+	  sco.iMetricsSpace = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_ha") == 0)
+	{
+	  sco.iMetricsHa = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
+	}
+      else if (strcasecmp (ent_name, "cms_metrics_broker") == 0)
+	{
+	  sco.iMetricsBroker = (strcasecmp (ent_val, "no") == 0) ? FALSE : TRUE;
 	}
       else if (strcasecmp (ent_name, "cms_metrics_transactions") == 0)
 	{

@@ -74,10 +74,15 @@ and nothing runs unless `cms_metrics=YES`.
 | `cms_metrics_auth` | BASIC / NONE | BASIC | HTTP basic authentication with a user of `cm.pass`. |
 | `cms_metrics_lock_events` | YES / NO | YES | Count the `DEADLOCK` / `LOCK_TIMEOUT` entries of the event log. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | Also count deadlock victims by table and/or by client program. |
-| `cms_metrics_statdump` | YES / NO | YES | Keep one `cubrid statdump -i` per active database running so that the server counts its statistics (see [Known limitations](#known-limitations)). |
+| `cms_metrics_host` | YES / NO | YES | Host metrics (`cubrid_host_*`). |
+| `cms_metrics_space` | YES / NO | YES | Volume metrics (`cubrid_dbspace_*`, `dbspaceinfo` task). |
+| `cms_metrics_statdump` | YES / NO | YES | Statdump metrics (`cubrid_statdump_*`, `statdump` task). |
+| `cms_metrics_statdump_watch` | YES / NO | YES | Keep one `cubrid statdump -i` per active database running so that the server counts its statistics (see [Known limitations](#known-limitations)). |
 | `cms_metrics_statdump_raw` | YES / NO | NO | Also export the `statdump` task items that have no metric of their own as `cubrid_statdump{db, stat}` (22 series per database). |
 | `cms_metrics_transactions` | YES / NO | YES | Collect the transactions of each database (`gettransactioninfo`, `cubrid tranlist`). |
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | Seconds of query or transaction time counted as long. |
+| `cms_metrics_ha` | YES / NO | YES | HA metrics (`cubrid_ha_*`). |
+| `cms_metrics_broker` | YES / NO | YES | Broker metrics (`cubrid_broker_*`); NO also drops the CAS metrics. |
 | `cms_metrics_cas` | YES / NO | YES | Export the `cubrid_cas_*` series (eight per CAS). NO for brokers with many CAS: the broker totals, `cubrid_broker_cas_by_status` included, stay. |
 | `cms_metrics_plandump` | YES / NO | YES | Collect the plan cache hit ratios of `cubrid plandump`. |
 | `cms_metrics_plandump_interval` | 60 - 86400 | 600 | Seconds between plandump runs; a multiple of `cms_metrics_interval` (see below). |
@@ -85,6 +90,27 @@ and nothing runs unless `cms_metrics=YES`.
 A value out of range is reported on stderr and replaced by the default; an unknown
 `cms_metrics_auth` keeps authentication on, and an unknown `cms_metrics_lock_event_labels`
 means PROGRAM.
+
+Every group of the [metric reference](#metric-reference) can be turned off; a group that is
+off runs no utility and exports nothing, its collector included:
+
+| Group | Option | Needs |
+|---|---|---|
+| CMS / collector | always on | - |
+| Host | `cms_metrics_host` | - |
+| Database: state and server process | always on: the other database groups run on its list of active databases | - |
+| Database: space and volumes | `cms_metrics_space` | - |
+| Database: statdump | `cms_metrics_statdump` (`cms_metrics_statdump_watch`, `cms_metrics_statdump_raw` refine it) | - |
+| Database: transactions | `cms_metrics_transactions` | - |
+| Database: lock events | `cms_metrics_lock_events` | - |
+| Database: plandump | `cms_metrics_plandump` | - |
+| HA | `cms_metrics_ha` | - |
+| Broker | `cms_metrics_broker` | - |
+| CAS | `cms_metrics_cas` | `cms_metrics_broker` |
+
+The versions (`cubrid_server_version_info`) are collected at the interval of the volumes,
+also with `cms_metrics_space=NO`. The groups that are off are listed in the start log of
+cub_manager.
 
 `cms_metrics_interval` is the beat of every collection. The volumes and plandump run every so
 many of its cycles, so their intervals are multiples of it: with an interval of 10 s, a
@@ -278,7 +304,7 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
   `cubrid_statdump_watch_start_time_seconds` is the start of the statdump that runs:
   when this cub_manager started it, or else the start of its process (`/proc/<pid>/stat`),
   also when someone else or an earlier cub_manager started it.
-* **The statdump that is kept running** (`cms_metrics_statdump=YES`):
+* **The statdump that is kept running** (`cms_metrics_statdump_watch=YES`):
   * a CUBRID Manager client cannot stop it for long: `stop_statdump` stops it, and the next
     cycle starts it again;
   * it holds one of the 16 statdump slots of cub_manager (`MAX_STATDUMP_PROC`): with more
@@ -287,7 +313,7 @@ A victim with a finite lock timeout gets `-966` (the statement fails) instead of
   * the server keeps its statistics on (perfmon watch) all the time, and the statdump is a
     client of the database, listed by `cubrid tranlist` (program `statdump`).
 
-  With `cms_metrics_statdump=NO` none of this happens, and the `cubrid_statdump_*` counters
+  With `cms_metrics_statdump_watch=NO` none of this happens, and the `cubrid_statdump_*` counters
   stay 0 unless something else watches the statistics (another `cubrid statdump -i`, or
   `stats_on=yes`); the watcher metrics are not exported.
 * **One connection per database.** That statdump is a client of its database (like any
