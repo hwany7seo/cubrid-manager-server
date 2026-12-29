@@ -70,7 +70,7 @@ and nothing runs unless `cms_metrics=YES`.
 |---|---|---|---|
 | `cms_metrics` | YES / NO | NO | Register `/metrics` and start the collector thread. |
 | `cms_metrics_interval` | 5 - 3600 | 15 | Seconds between collections. |
-| `cms_metrics_space_interval` | 5 - 86400 | 60 | Seconds between volume (`spacedb`) collections. |
+| `cms_metrics_space_interval` | 5 - 86400 | 60 | Seconds between volume (`spacedb`) collections; a multiple of `cms_metrics_interval` (see below). |
 | `cms_metrics_auth` | BASIC / NONE | BASIC | HTTP basic authentication with a user of `cm.pass`. |
 | `cms_metrics_lock_events` | YES / NO | YES | Count the `DEADLOCK` / `LOCK_TIMEOUT` entries of the event log. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | Also count deadlock victims by table and/or by client program. |
@@ -80,11 +80,18 @@ and nothing runs unless `cms_metrics=YES`.
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | Seconds of query or transaction time counted as long. |
 | `cms_metrics_cas` | YES / NO | YES | Export the `cubrid_cas_*` series (eight per CAS). NO for brokers with many CAS: the broker totals, `cubrid_broker_cas_by_status` included, stay. |
 | `cms_metrics_plandump` | YES / NO | YES | Collect the plan cache hit ratios of `cubrid plandump`. |
-| `cms_metrics_plandump_interval` | 60 - 86400 | 600 | Seconds between plandump runs. |
+| `cms_metrics_plandump_interval` | 60 - 86400 | 600 | Seconds between plandump runs; a multiple of `cms_metrics_interval` (see below). |
 
 A value out of range is reported on stderr and replaced by the default; an unknown
 `cms_metrics_auth` keeps authentication on, and an unknown `cms_metrics_lock_event_labels`
 means PROGRAM.
+
+`cms_metrics_interval` is the beat of every collection. The volumes and plandump run every so
+many of its cycles, so their intervals are multiples of it: with an interval of 10 s, a
+`cms_metrics_space_interval` of 20 runs the volumes every second collection. An interval
+shorter than `cms_metrics_interval`, or not a multiple of it, is rounded up to one (5 → 10,
+25 → 30 with an interval of 10) and logged; the start log of cub_manager shows the intervals
+in use. The versions are collected with the volumes.
 
 ## Prometheus
 

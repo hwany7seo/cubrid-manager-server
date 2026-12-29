@@ -295,6 +295,10 @@ static string g_version_cache;           /* output of the last version collectio
 static set<string> g_space_dbs;          /* databases in g_space_cache */
 static set<string> g_plandump_dbs;       /* databases in g_plandump_cache */
 static double g_plandump_time = 0;
+static int g_space_every = 1;            /* space collection every this many cycles */
+static int g_plandump_every = 1;         /* plandump collection every this many cycles */
+static long long g_space_cycle = 0;      /* cycle of the last space collection */
+static long long g_plandump_cycle = 0;   /* cycle of the last plandump collection */
 static string g_running_collector;       /* collector the thread is in, under g_snapshot_mutex */
 static double g_running_since = 0;
 
@@ -2629,7 +2633,7 @@ collect_once (void)
       plandump_gone = plandump_gone || active_names.count (*it) == 0;
     }
 
-  if (g_space_time == 0 || t0 - g_space_time >= sco.iMetricsSpaceInterval || space_gone)
+  if (g_space_time == 0 || g_cycles - g_space_cycle >= g_space_every || space_gone)
     {
       timed ("space", [&]()
       {
@@ -2640,6 +2644,7 @@ collect_once (void)
 	return ok;
       });
       g_space_time = t0;
+      g_space_cycle = g_cycles;
     }
   /* the versions change only with an upgrade: collected with the volumes */
   if (g_version_cache.empty () || g_space_time == t0)
@@ -2653,7 +2658,7 @@ collect_once (void)
       });
     }
   if (sco.iMetricsPlandump == TRUE
-      && (g_plandump_time == 0 || t0 - g_plandump_time >= sco.iMetricsPlandumpInterval || plandump_gone))
+      && (g_plandump_time == 0 || g_cycles - g_plandump_cycle >= g_plandump_every || plandump_gone))
     {
       timed ("plandump", [&]()
       {
@@ -2664,6 +2669,7 @@ collect_once (void)
 	return ok;
       });
       g_plandump_time = t0;
+      g_plandump_cycle = g_cycles;
     }
 
   g_cycles++;
@@ -2729,6 +2735,30 @@ metrics_collector_thread (void *arg)
 #endif
 }
 
+/*
+ * cycles_of () - the number of collection cycles for an interval of another
+ * collector: it runs every so many cycles of cms_metrics_interval, so an
+ * interval shorter than cms_metrics_interval or not a multiple of it is
+ * rounded up to one, and the interval is set to what it runs at.
+ */
+static int
+cycles_of (const char *name, int *interval)
+{
+  int cycles = (*interval + sco.iMetricsInterval - 1) / sco.iMetricsInterval;
+
+  if (cycles < 1)
+    {
+      cycles = 1;
+    }
+  if (cycles * sco.iMetricsInterval != *interval)
+    {
+      LOG_WARN ("metrics: %s %d s is not a multiple of cms_metrics_interval (%d s); using %d s", name, *interval,
+		sco.iMetricsInterval, cycles * sco.iMetricsInterval);
+      *interval = cycles * sco.iMetricsInterval;
+    }
+  return cycles;
+}
+
 int
 cm_metrics_start (void)
 {
@@ -2739,11 +2769,14 @@ cm_metrics_start (void)
       return 0;
     }
   MUTEX_INIT (g_snapshot_mutex);
+  g_space_every = cycles_of ("cms_metrics_space_interval", &sco.iMetricsSpaceInterval);
+  g_plandump_every = cycles_of ("cms_metrics_plandump_interval", &sco.iMetricsPlandumpInterval);
   g_start_time = now_seconds ();
   g_started = true;
   THREAD_BEGIN (tid, metrics_collector_thread, NULL);
-  LOG_INFO ("metrics: /metrics enabled (interval %d s, space interval %d s, auth %s)", sco.iMetricsInterval,
-	    sco.iMetricsSpaceInterval, sco.iMetricsAuth ? "BASIC" : "NONE");
+  LOG_INFO ("metrics: /metrics enabled (interval %d s, space interval %d s, plandump interval %d s%s, auth %s)",
+	    sco.iMetricsInterval, sco.iMetricsSpaceInterval, sco.iMetricsPlandumpInterval,
+	    sco.iMetricsPlandump ? "" : " (off)", sco.iMetricsAuth ? "BASIC" : "NONE");
   return 0;
 }
 

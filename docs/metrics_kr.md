@@ -62,7 +62,7 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
 |---|---|---|---|
 | `cms_metrics` | YES / NO | NO | `/metrics`를 등록하고 수집 스레드를 시작합니다. |
 | `cms_metrics_interval` | 5 - 3600 | 15 | 수집 간격(초). |
-| `cms_metrics_space_interval` | 5 - 86400 | 60 | 볼륨(`spacedb`) 수집 간격(초). |
+| `cms_metrics_space_interval` | 5 - 86400 | 60 | 볼륨(`spacedb`) 수집 간격(초). `cms_metrics_interval`의 배수(아래 참고). |
 | `cms_metrics_auth` | BASIC / NONE | BASIC | `cm.pass` 사용자로 HTTP 기본 인증을 합니다. |
 | `cms_metrics_lock_events` | YES / NO | YES | 이벤트 로그의 `DEADLOCK` / `LOCK_TIMEOUT` 항목을 셉니다. |
 | `cms_metrics_lock_event_labels` | NONE / TABLE / PROGRAM / ALL | PROGRAM | 데드락 희생자를 테이블별, 클라이언트 프로그램별로도 셉니다. |
@@ -72,10 +72,15 @@ cub_manager는 CUBRID 호스트, 데이터베이스, 볼륨, 브로커 메트릭
 | `cms_metrics_long_transaction_time` | 1 - 86400 | 3 | 오래 걸린다고 볼 쿼리·트랜잭션 시간(초). |
 | `cms_metrics_cas` | YES / NO | YES | `cubrid_cas_*` 시계열(CAS마다 8개)을 내보냅니다. CAS가 많은 브로커라면 NO로 둡니다. `cubrid_broker_cas_by_status`를 포함한 브로커 합계는 그대로 나옵니다. |
 | `cms_metrics_plandump` | YES / NO | YES | `cubrid plandump`의 plan cache 적중률을 수집합니다. |
-| `cms_metrics_plandump_interval` | 60 - 86400 | 600 | plandump 실행 간격(초). |
+| `cms_metrics_plandump_interval` | 60 - 86400 | 600 | plandump 실행 간격(초). `cms_metrics_interval`의 배수(아래 참고). |
 
 범위를 벗어난 값은 stderr에 보고하고 기본값으로 바꿉니다. 알 수 없는 `cms_metrics_auth` 값이면 인증을 켠 상태로 두고,
 알 수 없는 `cms_metrics_lock_event_labels` 값은 PROGRAM으로 봅니다.
+
+`cms_metrics_interval`이 모든 수집의 기본 박자입니다. 볼륨과 plandump는 이 주기의 몇 번째마다 실행하므로, 두 간격은
+`cms_metrics_interval`의 배수입니다. 예를 들어 interval이 10초이고 `cms_metrics_space_interval`이 20이면 볼륨은 두 번째
+수집마다 실행합니다. `cms_metrics_interval`보다 짧거나 배수가 아닌 값은 배수로 올려 쓰고(interval 10초일 때 5 → 10,
+25 → 30) 로그에 남깁니다. 실제로 쓰는 간격은 cub_manager 시작 로그에 나옵니다. 버전은 볼륨과 함께 수집합니다.
 
 ## Prometheus
 
